@@ -1,120 +1,188 @@
-# Critical CSS Generator
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="ducktools/assets/Logos/ducktools-endosso-escuro.svg">
+    <source media="(prefers-color-scheme: light)" srcset="ducktools/assets/Logos/ducktools-endosso-claro.svg">
+    <img src="ducktools/assets/Logos/ducktools-endosso-claro.svg" alt="ducktools" height="72">
+  </picture>
+</p>
 
-Batch generator of first-fold critical CSS, split into a mobile block
-(`max-width: 991.98px`) and a desktop block (`min-width: 992px`) ready to paste
-into a CMS block (e.g. a Drupal custom block with Full HTML). It also validates
-a generated block visually against the live page before you publish it.
+<h3 align="center">CSS crítico</h3>
 
-## Features
+<p align="center">
+  CSS da primeira dobra em lote: um bloco mobile e um desktop por página,<br>
+  pronto para colar no CMS e validado contra a página real antes de publicar.
+</p>
 
-- **Batch processing**: many URLs per job, 3 at a time, never two requests to
-  the same hostname in parallel.
-- **Individual or combined viewports**: one file per viewport, or one sheet
-  unioned across viewports.
-- **Budget audit**: gzip size of each block against the initial TCP congestion
-  window.
-- **Visual validation**: injects the block into the real page and compares
-  computed styles and screenshots (first paint and final cascade).
-- **Settings center**: project-specific filters, proxies and browser options
-  edited from the UI, stored outside git.
-- **Blocked-page detection** with fallbacks (clean context, proxy, manual
-  capture from your own browser).
+<p align="center">
+  <img alt="Node 24+" src="https://img.shields.io/badge/node-24%2B-0d0d12?style=flat-square&labelColor=0d0d12&color=ff6d00">
+  <img alt="Playwright" src="https://img.shields.io/badge/playwright-chromium-0d0d12?style=flat-square&labelColor=0d0d12&color=00e5ff">
+  <img alt="critical 9" src="https://img.shields.io/badge/critical-9.0.0%20%2B%20patch-0d0d12?style=flat-square&labelColor=0d0d12&color=f2f4f8">
+</p>
 
-## Installation
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png">
+  <img src="docs/screenshot-dark.png" alt="Tela do CSS crítico no ducktools: URLs, opções e o bloco gerado com abas Bloco HTML, Desktop e Mobile">
+</picture>
 
-Requires **Node.js 24+** (see `.tool-versions`) and a Linux, macOS or Windows
-machine (WSL works).
+---
+
+## `//` o que faz
+
+A ferramenta de **CSS crítico** da caixa de ferramentas **ducktools**. Para cada
+URL, gera o CSS da primeira dobra separado em dois blocos:
+
+```html
+<style media="(max-width: 991.98px)"> … mobile … </style>
+<style media="(min-width: 992px)">    … desktop … </style>
+```
+
+Os blocos ficam prontos para um bloco personalizado do Drupal (Full HTML) ou
+qualquer CMS. Antes de publicar, a **validação visual** injeta o bloco na página
+real e mostra se ele quebra algo.
+
+- **Em lote**: várias URLs por vez, 3 em paralelo, nunca duas do mesmo domínio.
+- **Mobile + desktop ou arquivo único**: um bloco por viewport, ou uma folha só com a união.
+- **Orçamento do primeiro pacote**: peso gzip de cada bloco contra a janela TCP inicial: ideal até 10 KB, limite 14,6 KB.
+- **Validação visual**: compara estilo computado e screenshots (primeira pintura e cascade final) em mobile e desktop.
+- **Configurações**: filtros, proxies e navegador por projeto, editados na própria interface e fora do git.
+- **Páginas bloqueadas**: detecta WAF/anti-bot e tenta contexto limpo, proxy e captura manual.
+
+## `//` começar
+
+Precisa de **Node.js 24+** (ver `.tool-versions`) em Linux, macOS ou Windows (WSL funciona).
 
 ```bash
-npm install            # also applies patches/ and downloads the browser
-npm run browsers:deps  # Linux/WSL only, once: system libraries for Chromium (uses sudo)
-npm run dev
+npm install            # também aplica patches/ e baixa o navegador
+npm run browsers:deps  # só Linux/WSL, uma vez: bibliotecas do sistema para o Chromium (usa sudo)
+npm start              # build da interface + servidor: http://localhost:9001
 ```
 
-The UI runs on http://localhost:9000 (Vite) and proxies `/api` to the Express
-server on port 9001.
-
-### Browser and system packages
-
-Everything runs on **Playwright**: page captures, visual validation and the
-`critical` render engine share a single Chromium headless shell, downloaded by
-`npm run browsers` (run automatically on `postinstall`; npm 11 no longer runs
-the dependencies' own install scripts).
-
-Chromium is not a static binary: on Linux it links against system libraries
-(NSS, GTK/ATK, X11/xcb, ALSA, GBM, fontconfig...). There is no need to list
-them by hand: `npm run browsers:deps` (`playwright install-deps chromium`)
-installs exactly the packages your distribution needs. macOS and Windows need
-nothing extra. If you pick the full Chromium or an installed Chrome in the
-settings center, install it with `npx playwright install chromium` or use the
-system browser.
-
-## Settings center
-
-The **Configurações** tab edits `critical.config.json` at the project root
-(git-ignored; copy `critical.config.example.json` to start by hand). Changes
-apply to the next capture without restarting the server; browser changes
-reopen the browser. Set `CRITICAL_CSS_CONFIG=/path/file.json` to switch
-between setups.
-
-| Key | Purpose |
+| Comando | Para quê |
 | --- | --- |
-| `ignoredStylesheets` | URL substrings of stylesheets never fed to the critical CSS (icon libraries, print sheets, widgets) |
-| `ignoredSelectorPatterns` | Case-insensitive RegExps; matching selectors are dropped from the result |
-| `defaultExcludedSelectors` | Selectors pre-filled in the "Gerar" tab: removed from the snapshot and from the result |
-| `acceptLanguage` | `Accept-Language` header for page visits |
-| `urlPlaceholder` | Example URL shown in the UI |
-| `proxies` | `{ "hostname": "http://user:pass@host:port" }`, used when direct access is blocked |
-| `browser.channel` | Empty = Playwright headless shell; `chromium`, `chrome` or `msedge` |
-| `browser.launchArgs` | Extra Chromium flags |
-| `hooksFile` | Optional browser hooks module (below) |
+| `npm start` | **Uso do dia a dia.** Faz o build e serve interface e API numa porta só (**9001**). Para o time usar a partir de uma máquina, abra `http://<ip-da-máquina>:9001`. |
+| `npm run dev` | Desenvolvimento. Interface com recarga automática em **http://localhost:9000** (Vite), que encaminha `/api` para o servidor na 9001 (nodemon). |
+| `npm run tokens` | Regera `styles/tokens.css` a partir do design system (rode quando o `ducktools/` mudar). |
 
-Proxy passwords are masked in the UI; leaving `********` in place keeps the
-stored password. A legacy `proxies.json` at the root is still read when the
-config has no `proxies`.
+Mude a porta com `PORT=8080 npm start`. O favorito de captura manual envia
+para a porta 9001; se usar outra porta, use a importação do `.json`.
 
-### Browser hooks
+### Navegador e pacotes do sistema
 
-`hooksFile` (default `local/browser-hooks.js`, the `local/` folder is
-git-ignored) can export any of:
+Tudo roda no **Playwright**: capturas, validação visual e o motor `render` do
+`critical` usam o mesmo Chromium headless shell, baixado por `npm run browsers`
+(executado no `postinstall`; o npm 11 não roda mais os scripts de instalação
+das dependências).
+
+O Chromium não é um binário estático: no Linux ele depende de bibliotecas do
+sistema (NSS, GTK/ATK, X11/xcb, ALSA, GBM, fontconfig…). Não precisa listar
+nada à mão: `npm run browsers:deps` (`playwright install-deps chromium`)
+instala exatamente o que a sua distribuição pede. macOS e Windows não precisam
+de nada extra. Se escolher o Chromium completo ou um Chrome instalado nas
+Configurações, instale com `npx playwright install chromium` ou use o do sistema.
+
+## `//` interface
+
+A interface usa o design system **ducktools** (Neon Stealth, escuro primeiro,
+com tema claro), que fica em [`ducktools/`](ducktools/README.md). A
+aplicação só monta os componentes do DS:
+
+| Tela | Componentes |
+| --- | --- |
+| **CSS crítico** | PageHeader · URLs + Options · resultado com CriticalCSS em Tabs (Bloco HTML, Desktop, Mobile) |
+| **Validação visual** | formulário · relatório por viewport com StatusBadge, tabela de diferenças e screenshots |
+| **Capturas manuais** | favorito de captura · Dropzone para importar `.json` · fila de capturas |
+| **Configurações** | grupos de campos que gravam `critical.config.json` |
+
+- `styles/tokens.css` é **gerado** de `ducktools/tokens.json`. Ao atualizar o
+  DS, rode `npm run tokens`.
+- `ducktools/components/bundle.css` e os scripts `cd-ui.js`, `cd-dash.js` e
+  `cd-tools.js` (tema, abas, barra lateral, copiar, upload) são usados como
+  vieram do DS, sem edição.
+- `styles/app.css` guarda só o que é desta ferramenta (prefixo `dt-`), sempre
+  com os tokens.
+- Os ícones vêm de `ducktools/assets/Icons` (`ui/icons.js`); os logos, de
+  `ducktools/assets/Logos`.
+- Os `preview.html` do DS (catálogo visual) não são versionados: a aplicação
+  não os usa e eles trazem dados de exemplo.
+
+### Para quem for mexer no código
+
+- **Sem handlers inline** (`onclick`, `oninput`…): o servidor usa a CSP padrão
+  do `helmet` (`script-src 'self'`, `script-src-attr 'none'`), que os bloqueia.
+  Botões declaram `data-action="nome"` (+ `data-arg`) e campos declaram
+  `data-bind`; os dois são tratados por delegação no fim de `main.js`
+  (`ACTIONS` e `bindValue`). Uma ação nova é uma entrada em `ACTIONS`.
+- A tela é redesenhada por `render()` (innerHTML). Todo texto vindo de fora
+  (URLs, CSS, diferenças da validação) passa por `escapeHtml`.
+- Use as classes `cd-` do DS antes de criar CSS; o que faltar vai em
+  `styles/app.css` com prefixo `dt-` e tokens.
+
+## `//` configurações
+
+A tela **Configurações** edita o `critical.config.json` na raiz (fora do git;
+para começar à mão, copie `critical.config.example.json`). As mudanças valem a
+partir da próxima captura, sem reiniciar o servidor; mudanças de navegador
+reabrem o navegador. Use `CRITICAL_CSS_CONFIG=/caminho/arquivo.json` para
+alternar entre setups.
+
+| Chave | Para quê |
+| --- | --- |
+| `ignoredStylesheets` | Trechos de URL de folhas que nunca entram no CSS crítico (ícones, print, widgets) |
+| `ignoredSelectorPatterns` | RegExps sem diferenciar maiúsculas; seletores que casarem saem do resultado |
+| `defaultExcludedSelectors` | Seletores pré-preenchidos nas Opções: saem do snapshot e do resultado |
+| `acceptLanguage` | Cabeçalho `Accept-Language` das visitas |
+| `urlPlaceholder` | URL de exemplo exibida na interface |
+| `proxies` | `{ "hostname": "http://usuario:senha@host:porta" }`, usados quando o acesso direto é bloqueado |
+| `browser.channel` | Vazio = headless shell do Playwright; `chromium`, `chrome` ou `msedge` |
+| `browser.launchArgs` | Flags extras do Chromium |
+| `hooksFile` | Módulo opcional de hooks do navegador (abaixo) |
+
+As senhas de proxy aparecem mascaradas na interface; deixar `********` mantém a
+senha salva. Um `proxies.json` antigo na raiz ainda é lido quando a
+configuração não tem `proxies`.
+
+### Hooks do navegador
+
+O `hooksFile` (padrão `local/browser-hooks.js`; a pasta `local/` fica fora do
+git) pode exportar qualquer um destes:
 
 ```js
-export const launchArgs = ['--lang=pt-BR'];             // extra Chromium flags
-export function contextOptions(browserVersion) {         // merged into newContext()
+export const launchArgs = ['--lang=pt-BR'];                  // flags extras do Chromium
+export function contextOptions(browserVersion) {              // mesclado no newContext()
   return { locale: 'pt-BR' };
 }
-export async function setupPage(page, { context }) {}    // before page.goto()
-export async function afterNavigation(page, { context }) {} // right after page.goto()
+export async function setupPage(page, { context }) {}         // antes do page.goto()
+export async function afterNavigation(page, { context }) {}   // logo depois do page.goto()
 ```
 
-If `contextOptions` returns a `userAgent`, the same UA is handed to
-`critical`, so pages that style by UA render the same way in both steps.
+Se `contextOptions` devolver um `userAgent`, o mesmo UA vai para o `critical`,
+para que páginas que estilizam por UA rendam igual nas duas etapas.
 
-## Blocked pages (WAF / anti-bot)
+## `//` páginas bloqueadas (WAF / anti-bot)
 
-Every visit is checked for known WAF/challenge signals (Akamai, Cloudflare,
-Incapsula and similar) before any CSS is generated, so a blocked page never
-silently produces garbage CSS. Per URL, the app tries in order:
+Toda visita é checada contra sinais conhecidos de WAF/desafio (Akamai,
+Cloudflare, Incapsula e afins) antes de gerar qualquer CSS: uma página
+bloqueada nunca vira CSS lixo em silêncio. Por URL, a ferramenta tenta, nesta
+ordem:
 
-1. **Direct** — the shared browser context (cookies persisted in
-   `data/browser-state.json`)
-2. **Clean context** — no persisted cookies
-3. **Proxy** — the domain's proxy from the settings center, if any
-4. **Manual capture** — HTML captured from your own browser with the
-   bookmarklet in the "Captura manual" section
+1. **Direto**: o contexto compartilhado do navegador (cookies em `data/browser-state.json`)
+2. **Contexto limpo**: sem cookies persistidos
+3. **Proxy**: o proxy do domínio nas Configurações, se houver
+4. **Captura manual**: o HTML capturado no seu navegador pelo favorito da tela **Capturas manuais**
 
-When a WAF-free environment exists (staging, a hosting preview domain),
-prefer generating from it: same-origin asset URLs come out root-relative, so
-the block works on production. The outcome of each visit is remembered per
-hostname (`data/domain-strategy.json`).
+Quando existir um ambiente sem WAF (homologação, domínio de preview da
+hospedagem), prefira gerar a partir dele: as URLs de assets do próprio site
+saem relativas, então o bloco funciona em produção. O resultado de cada visita
+fica registrado por domínio (`data/domain-strategy.json`).
 
-## API
+## `//` API
 
 ```
 POST   /api/critical/batch              { urls, configs, combineDimensions, excludedSelectors, ... }
 GET    /api/critical/batch/:jobId
 POST   /api/critical/batch/:jobId/retry
-POST   /api/critical                    single URL
+POST   /api/critical                    uma URL
 POST   /api/capture  { url, html }  ·  GET /api/capture  ·  DELETE /api/capture { url }
 GET    /api/domain-info?url=...
 POST   /api/validate { url, blockHtml, position? }  ·  GET /api/validate/:jobId
@@ -122,7 +190,7 @@ GET    /api/settings  ·  PUT /api/settings { values }
 GET    /api/health
 ```
 
-Example batch request:
+Exemplo de lote:
 
 ```javascript
 await fetch('/api/critical/batch', {
@@ -139,50 +207,63 @@ await fetch('/api/critical/batch', {
 });
 ```
 
-Batch history survives a restart (`data/jobs.json`); finished jobs older than
-one hour are cleaned up.
+O histórico de lotes sobrevive a um restart (`data/jobs.json`); lotes
+terminados há mais de uma hora são limpos.
 
-## How generation works
+## `//` como a geração funciona
 
-1. **Snapshot** (`lib/browser-manager.js`) — Playwright visits the page and
-   collects every stylesheet over CDP into one self-contained HTML snapshot.
-   `@import`ed sheets are inlined at their import position, relative `url()`s
-   are rebased, and Shadow DOM styles are left out (flattened into the
-   document they would leak onto every matching element).
-2. **Critical extraction** (`lib/critical-generator.js`) — the snapshot is
-   rendered by [critical](https://github.com/addyosmani/critical) 9's `render`
-   engine at each viewport. Before that, scripts, inline handlers and meta
-   refreshes are stripped (the DOM is already rendered), iframes are blanked,
-   and a `<base href>` keeps relative images sized as on the real page.
-   critical 9 has no `ignore` option, so `@font-face`, `@keyframes`,
-   animation/transition declarations, SVG references, large data URIs and the
-   excluded selectors are removed from its output afterwards.
-3. **Page fixes** (`lib/page-fixes.js`) — CLS fixes for known third-party
-   scripts (Google Publisher Tag top anchor, OneTrust banner), added only when
-   the page loads them.
-4. **Optimization** (`lib/css-optimizer.js`) — PostCSS + cssnano pruning and
-   the gzip budget audit.
-5. **Cascade layer** — the result is wrapped in `@layer critical { … }`.
-   Layered rules always lose to the page's own unlayered CSS, so the block can
-   sit anywhere in the document without re-asserting rules the page overrides
-   later. Keep in mind:
-   - Supported since 2022 (Chrome/Edge 99, Firefox 97, Safari 15.4); older
-     browsers ignore the block (no critical CSS, final page still correct).
-   - Inside a layer `!important` flips: a layered `!important` beats the
-     page's unlayered `!important`. The flags are kept anyway, since dropping
-     them breaks the first paint (utilities like `.hidden{display:none!important}`).
+1. **Snapshot** (`lib/browser-manager.js`): o Playwright visita a página e
+   junta todas as folhas via CDP num snapshot HTML autocontido. Folhas
+   `@import`adas entram na posição do import, `url()`s relativas são
+   reescritas e estilos de Shadow DOM ficam de fora (achatados no documento,
+   vazariam para todo elemento que casar).
+2. **Limpeza do snapshot** (`lib/html-cleaner.js`): o estado que os carrosséis
+   gravam no DOM ao montar (Glide, Swiper, Slick: larguras inline e slides
+   clonados) é desfeito, porque a captura é feita no desktop e o mesmo HTML
+   serve ao cálculo do mobile. Depois saem os seletores excluídos.
+3. **Extração** (`lib/critical-generator.js`): o snapshot é renderizado pelo
+   motor `render` do [critical](https://github.com/addyosmani/critical) 9 em
+   cada viewport. Antes, scripts, handlers inline e meta refresh são removidos
+   (o DOM já está renderizado), iframes ficam em branco e um `<base href>`
+   mantém o tamanho das imagens relativas. O critical 9 não tem opção
+   `ignore`, então `@font-face`, `@keyframes`, animações/transições,
+   referências SVG, data URIs grandes e os seletores excluídos saem do
+   resultado depois.
+4. **Correções de página** (`lib/page-fixes.js`): correções de CLS para scripts
+   de terceiros conhecidos (âncora de topo do Google Publisher Tag, banner do
+   OneTrust), aplicadas só quando a página os carrega.
+5. **Otimização** (`lib/css-optimizer.js`): poda com PostCSS + cssnano e a
+   auditoria do orçamento gzip.
+6. **Camada de cascade**: o resultado vai dentro de `@layer critical { … }`.
+   Regras em camada sempre perdem para o CSS sem camada da página, então o
+   bloco pode ficar em qualquer lugar do documento sem reafirmar regras que a
+   página sobrescreve depois. Atenção:
+   - Suportado desde 2022 (Chrome/Edge 99, Firefox 97, Safari 15.4);
+     navegadores mais antigos ignoram o bloco (sem CSS crítico, página final
+     correta).
+   - Dentro de uma camada o `!important` se inverte: um `!important` em camada
+     vence o `!important` sem camada da página. As flags ficam mesmo assim,
+     porque tirá-las quebra a primeira pintura (utilitários como
+     `.hidden{display:none!important}`).
 
-   Pass `cascadeLayer: null` to `optimizeCriticalCSS` to get the bare CSS.
+   Passe `cascadeLayer: null` para `optimizeCriticalCSS` para receber o CSS puro.
 
-### Local patch to critical
+### Patch local do critical
 
-`critical` is pinned to `9.0.0` and patched via
+O `critical` está fixo em `9.0.0` e recebe um patch via
 [patch-package](https://github.com/ds300/patch-package)
-(`patches/critical+9.0.0.patch`, applied on `postinstall`). Its render engine
-only kept rules for elements whose box intersects the viewport, which drops
-the rules that **hide or move elements out of the fold** (`display:none`
-menus and slideshows, off-screen skip links), so they showed up at first
-paint. The patch judges a hidden element by its nearest rendered ancestor and
-uses penthouse's "starts before the fold ends" criterion. When upgrading
-critical, check whether upstream fixed this; if not, re-create the patch with
-`npx patch-package critical`.
+(`patches/critical+9.0.0.patch`, aplicado no `postinstall`). O motor `render`
+só mantinha regras de elementos cuja caixa cruza a viewport, e isso perdia as
+regras que **escondem ou tiram elementos da dobra** (menus e slideshows com
+`display:none`, skip links fora da tela), que então apareciam na primeira
+pintura. O patch julga um elemento escondido pelo ancestral renderizado mais
+próximo e usa o critério do penthouse ("começa antes de a dobra acabar"). Ao
+atualizar o critical, confira se o upstream corrigiu; se não, recrie o patch
+com `npx patch-package critical`.
+
+---
+
+<p align="center">
+  <img src="ducktools/assets/Logos/ducktools-simbolo.svg" alt="" width="28"><br>
+  <sub><b>ducktools</b> · a caixa de ferramentas da codeduck</sub>
+</p>

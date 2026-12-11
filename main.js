@@ -1,3 +1,18 @@
+// Design system ducktools: tokens (gerados de ducktools/tokens.json), o
+// bundle de componentes e os scripts sem dependências (tema, abas, barra
+// lateral, copiar, área de upload), todos por delegação de eventos, então
+// sobrevivem aos re-renders do innerHTML.
+import "./styles/tokens.css";
+import "./ducktools/components/bundle.css";
+import "./styles/app.css";
+import "./ducktools/components/scripts/cd-ui.js";
+import "./ducktools/components/scripts/cd-dash.js";
+import "./ducktools/components/scripts/cd-tools.js";
+import logoDark from "./ducktools/assets/Logos/ducktools-logo-escuro.svg";
+import logoLight from "./ducktools/assets/Logos/ducktools-logo-claro.svg";
+import logoMark from "./ducktools/assets/Logos/ducktools-simbolo.svg";
+import { icon } from "./ui/icons.js";
+
 // Configuration presets — standardized on first-fold desktop + mobile only,
 // so critical CSS output stays consistent and predictably sized across
 // projects (more combined viewports means a larger unioned critical CSS).
@@ -24,7 +39,11 @@ let defaultExcludedSelectors = [
   ".dropdown-content",
 ];
 
-const TAB_HASHES = { validate: "#validacao", settings: "#configuracoes" };
+const TAB_HASHES = {
+  validate: "#validacao",
+  captures: "#capturas",
+  settings: "#configuracoes",
+};
 
 function tabFromHash() {
   const entry = Object.entries(TAB_HASHES).find(([, hash]) => hash === location.hash);
@@ -48,6 +67,8 @@ const state = {
   captures: [],
   excludedSelectors: [...defaultExcludedSelectors],
   showBatchPaste: false,
+  // Aba aberta no resultado de cada URL ("block" | "mobile" | "desktop").
+  resultTabs: {},
   tab: tabFromHash(),
   settings: {
     loaded: false,
@@ -70,36 +91,20 @@ const state = {
   },
 };
 
-// Minimalist OpenAI Toast Notification
+// Toast do DS: confirmação passageira (copiado, baixado, concluído). Erros
+// também aparecem aqui, além do Alert na própria tela.
+const TOAST_ICONS = { success: "check", error: "alert", info: "clock" };
+
 function showToast(message, type = "success") {
-  const existing = document.getElementById("openai-toast");
-  if (existing) existing.remove();
-
+  const host = document.getElementById("toasts");
+  if (!host) return;
   const toast = document.createElement("div");
-  toast.id = "openai-toast";
-  toast.className = `fixed bottom-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-full text-sm font-medium border shadow-sm transition-all duration-200 transform translate-y-0 ${
-    type === "error"
-      ? "bg-paper text-obsidian border-rose-300 shadow-rose-100"
-      : type === "info"
-        ? "bg-paper text-obsidian border-hairline"
-        : "bg-obsidian text-paper border-obsidian"
-  }`;
-
-  const dot =
-    type === "error"
-      ? '<span class="w-2 h-2 rounded-full bg-rose-500 shrink-0"></span>'
-      : type === "info"
-        ? '<span class="w-2 h-2 rounded-full bg-graphite shrink-0"></span>'
-        : '<span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>';
-
-  toast.innerHTML = `${dot}<span class="max-w-md truncate">${message}</span>`;
-  document.body.appendChild(toast);
-
-  setTimeout(() => {
-    toast.style.opacity = "0";
-    toast.style.transform = "translateY(8px)";
-    setTimeout(() => toast.remove(), 250);
-  }, 4000);
+  toast.className = "cd-toast";
+  toast.setAttribute("role", type === "error" ? "alert" : "status");
+  toast.innerHTML = `${icon(TOAST_ICONS[type] || "check")}<span class="cd-toast__text">${escapeHtml(message)}</span><button class="cd-icon-btn" type="button" data-cd-dismiss aria-label="Fechar">${icon("close")}</button>`;
+  host.appendChild(toast);
+  while (host.children.length > 3) host.firstElementChild.remove();
+  setTimeout(() => toast.remove(), type === "error" ? 8000 : 4000);
 }
 
 function escapeHtml(value) {
@@ -110,34 +115,26 @@ function escapeHtml(value) {
     .replace(/"/g, "&quot;");
 }
 
+const kbFormat = new Intl.NumberFormat("pt-BR", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
 function formatFileSize(bytes) {
-  if (bytes === undefined || bytes === null || isNaN(bytes)) return "0KB";
-  return (bytes / 1024).toFixed(1) + "KB";
+  if (bytes === undefined || bytes === null || isNaN(bytes)) return "0 KB";
+  return `${kbFormat.format(bytes / 1024)} KB`;
 }
 
-// Editorial Budget Badge with restrained indicator dots
+// Orçamento do primeiro pacote (initcwnd): ideal até 10 KB gzip, limite 14,6 KB.
+const BUDGET_STATUS = {
+  optimal: { tone: "good", label: "ideal (≤ 10 KB)" },
+  warning: { tone: "warning", label: "no limite (10–14,6 KB)" },
+};
+
 function renderBudgetBadge(budget) {
   if (!budget) return "";
-  const gzipKb = (budget.gzipBytes / 1024).toFixed(1);
-  if (budget.status === "optimal") {
-    return `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-ash border border-hairline text-obsidian" title="${budget.message}">
-      <span class="w-1.5 h-1.5 rounded-full bg-black"></span>
-      <span>${gzipKb}KB gzip</span>
-      <span class="text-graphite">· 1º RTT Ideal (&le;10KB)</span>
-    </span>`;
-  }
-  if (budget.status === "warning") {
-    return `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-ash border border-hairline text-obsidian" title="${budget.message}">
-      <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-      <span>${gzipKb}KB gzip</span>
-      <span class="text-graphite">· No Limite (10-14.6KB)</span>
-    </span>`;
-  }
-  return `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-ash border border-hairline text-obsidian" title="${budget.message}">
-    <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-    <span>${gzipKb}KB gzip</span>
-    <span class="text-graphite">· Excedido (&gt;14.6KB)</span>
-  </span>`;
+  const s = BUDGET_STATUS[budget.status] || { tone: "critical", label: "acima de 14,6 KB" };
+  return `<span class="cd-status cd-status--${s.tone}" title="${escapeHtml(budget.message || "")}"><span class="cd-status__dot" aria-hidden="true"></span>${s.label}</span>`;
 }
 
 function formatTime(ms) {
@@ -175,6 +172,16 @@ function updateUrl(index, value) {
   if (countEl) {
     countEl.textContent = `${validCount} URL${validCount === 1 ? "" : "s"} válida${validCount === 1 ? "" : "s"} para processamento`;
   }
+  // Sem re-render (o campo perderia o foco): só os botões que dependem da contagem.
+  document.querySelectorAll("[data-needs-urls]").forEach((btn) => {
+    btn.disabled = state.isLoading || validCount === 0;
+  });
+  const label = document.getElementById("generate-label");
+  if (label && !state.isLoading) label.textContent = generateLabel(validCount);
+}
+
+function generateLabel(validCount) {
+  return `Gerar CSS crítico${validCount > 1 ? ` para ${validCount} URLs` : ""}`;
 }
 
 function clearUrls() {
@@ -241,7 +248,7 @@ async function fetchJson(url, options) {
     response = await fetch(url, options);
   } catch {
     throw new Error(
-      "Não foi possível falar com o servidor. Verifique se o backend (porta 9001) está rodando.",
+      "Não foi possível falar com o servidor. Verifique se ele está rodando (npm start ou npm run dev).",
     );
   }
 
@@ -255,7 +262,7 @@ async function fetchJson(url, options) {
 
   if (!data) {
     throw new Error(
-      `O servidor não respondeu corretamente (HTTP ${response.status}). Verifique se o backend (porta 9001) está rodando — veja o terminal do "npm run dev".`,
+      `O servidor não respondeu corretamente (HTTP ${response.status}). Verifique se ele está rodando: veja o terminal do npm start / npm run dev.`,
     );
   }
   if (!response.ok) {
@@ -308,6 +315,7 @@ function renderProgress() {
   if (!label || !bar || !total) return render();
   label.textContent = `${completed} / ${total}`;
   bar.style.width = `${(completed / total) * 100}%`;
+  bar.parentElement.setAttribute("aria-valuenow", String(completed));
 }
 
 // Batch processing
@@ -420,11 +428,10 @@ async function handleCopyHtmlBlock(urlResult, btn) {
   if (!block) return;
   try {
     await navigator.clipboard.writeText(block);
-    showToast("Bloco Drupal copiado para a área de transferência.");
+    showToast("Bloco do CSS crítico copiado.");
     if (btn) {
       const origHtml = btn.innerHTML;
-      btn.innerHTML =
-        '<i class="fas fa-check text-xs"></i> <span>Copiado!</span>';
+      btn.innerHTML = `${icon("check")}<span>Copiado</span>`;
       setTimeout(() => {
         btn.innerHTML = origHtml;
       }, 2000);
@@ -467,7 +474,7 @@ function handleDownloadAll() {
   });
 
   if (downloadCount > 0) {
-    showToast(`Baixados ${downloadCount} arquivos de bloco Drupal (.html)`);
+    showToast(`${downloadCount} bloco${downloadCount === 1 ? "" : "s"} baixado${downloadCount === 1 ? "" : "s"} (.html)`);
   }
 }
 
@@ -592,10 +599,10 @@ function buildBookmarklet() {
           a.href=URL.createObjectURL(new Blob([JSON.stringify(capture)],{type:'application/json'}));
           a.download='captura-'+location.hostname+(location.pathname.replace(/[^a-z0-9]+/gi,'-').replace(/-+$/,''))+'.json';
           document.body.appendChild(a); a.click(); a.remove();
-          alert('O site bloqueou o envio direto, entao a captura foi BAIXADA como arquivo .json. No Critical CSS Generator, use "Importar captura (.json)".'+note);
+          alert('O site bloqueou o envio direto, entao a captura foi BAIXADA como arquivo .json. No ducktools, abra Capturas manuais e solte o arquivo .json.'+note);
         };
         fetch('${apiOrigin}/api/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(capture)})
-          .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); alert('Pagina capturada e enviada! Volte ao Critical CSS Generator e gere/reprocesse esta URL.'+note); })
+          .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); alert('Pagina capturada e enviada! Volte ao ducktools e gere ou reprocesse esta URL.'+note); })
           .catch(download);
       } catch(e) { alert('Erro ao capturar: '+e.message); }
     })();
@@ -665,25 +672,25 @@ const BLOCK_POSITIONS = {
 const VERDICTS = {
   breaks: {
     label: "Quebra em produção",
-    dot: "bg-rose-500",
+    tone: "critical",
     text: "Com o bloco nesta posição, a página final fica diferente da original mesmo depois do CSS completo carregar.",
   },
   shift: {
     label: "Layout shift na 1ª pintura",
-    dot: "bg-amber-500",
+    tone: "serious",
     text: "A página final fica igual, mas antes do CSS completo chegar há elementos com tamanho/posição diferentes (CLS).",
   },
   visual: {
     label: "Diferenças visuais na 1ª pintura",
-    dot: "bg-amber-300",
+    tone: "warning",
     text: "A página final fica igual e o layout não se mexe; só cores/detalhes mudam até o CSS completo chegar.",
   },
   ok: {
     label: "OK",
-    dot: "bg-emerald-500",
+    tone: "good",
     text: "Nenhuma diferença na página final nem na primeira dobra.",
   },
-  error: { label: "Erro", dot: "bg-rose-500", text: "" },
+  error: { label: "Erro", tone: "critical", text: "" },
 };
 
 function setTab(tab) {
@@ -692,6 +699,8 @@ function setTab(tab) {
   if (location.hash !== hash) {
     history.replaceState(null, "", hash || location.pathname);
   }
+  // No mobile a barra lateral é uma gaveta: fecha ao navegar.
+  document.getElementById("app")?.classList.remove("is-side-open");
   render();
   window.scrollTo(0, 0);
 }
@@ -774,230 +783,6 @@ function downloadValidationReport() {
   URL.revokeObjectURL(a.href);
 }
 
-function renderVerdictBadge(verdict) {
-  const v = VERDICTS[verdict] || VERDICTS.error;
-  return `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-ash border border-hairline text-obsidian">
-    <span class="w-1.5 h-1.5 rounded-full ${v.dot}"></span>${v.label}
-  </span>`;
-}
-
-function renderDiffGroups(groups, emptyText) {
-  if (!groups || groups.length === 0) {
-    return `<p class="text-xs text-graphite">${emptyText}</p>`;
-  }
-  return `
-    <div class="overflow-x-auto border border-hairline rounded-[6px]">
-      <table class="w-full text-xs">
-        <thead class="bg-ash/50 text-graphite text-left">
-          <tr>
-            <th class="px-3 py-2 font-medium">Qtd.</th>
-            <th class="px-3 py-2 font-medium">Elemento</th>
-            <th class="px-3 py-2 font-medium">Propriedade</th>
-            <th class="px-3 py-2 font-medium">Original</th>
-            <th class="px-3 py-2 font-medium">Com o bloco</th>
-          </tr>
-        </thead>
-        <tbody class="font-mono">
-          ${groups
-            .map(
-              (g) => `
-            <tr class="border-t border-hairline align-top">
-              <td class="px-3 py-1.5 text-graphite">${g.count}×</td>
-              <td class="px-3 py-1.5 text-obsidian break-all" title="${escapeHtml(g.path)}">${escapeHtml(g.element)}</td>
-              <td class="px-3 py-1.5 whitespace-nowrap">${escapeHtml(g.prop)}${
-                g.kind === "layout"
-                  ? ' <span class="text-amber-700 font-sans">(layout)</span>'
-                  : ""
-              }</td>
-              <td class="px-3 py-1.5 text-graphite break-all">${escapeHtml(g.before)}</td>
-              <td class="px-3 py-1.5 text-rose-700 break-all">${escapeHtml(g.after)}</td>
-            </tr>`,
-            )
-            .join("")}
-        </tbody>
-      </table>
-    </div>`;
-}
-
-function renderViewportReport(result, productionPosition) {
-  const { viewport } = result;
-  const header = `
-    <div class="flex items-center justify-between flex-wrap gap-3">
-      <div class="flex items-center gap-2">
-        <i class="fas ${viewport.name === "mobile" ? "fa-mobile-screen" : "fa-desktop"} text-sm text-obsidian"></i>
-        <span class="text-sm font-medium text-obsidian capitalize">${viewport.name}</span>
-        <span class="text-xs text-graphite font-mono">${viewport.width}×${viewport.height}</span>
-      </div>
-      ${renderVerdictBadge(result.verdict)}
-    </div>`;
-
-  if (result.verdict === "error") {
-    return `<div class="border border-hairline rounded-[6px] p-5 space-y-3">${header}
-      <div class="p-3 bg-rose-50/50 border border-rose-200 rounded-[6px] text-xs text-rose-800">${escapeHtml(result.error)}</div></div>`;
-  }
-
-  const fc = result.finalCascade;
-  const fp = result.firstPaint;
-  const safePositions = Object.keys(BLOCK_POSITIONS).filter((p) => fc[p]?.diffCount === 0);
-  const prodBreaks = fc[productionPosition].diffCount > 0;
-
-  return `
-    <div class="border border-hairline rounded-[6px] p-5 space-y-6">
-      ${header}
-      <p class="text-xs text-graphite -mt-3">${VERDICTS[result.verdict].text}${
-        result.removedOldBlocks
-          ? ` · ${result.removedOldBlocks} bloco(s) crítico(s) antigo(s) já presente(s) na página foram removidos para o teste.`
-          : ""
-      }</p>
-
-      <!-- Test B -->
-      <div class="space-y-3">
-        <div>
-          <div class="text-sm font-medium text-obsidian">Teste B · Página final (depois que todo o CSS carrega)</div>
-          <div class="text-xs text-graphite mt-0.5">O bloco continua no HTML para sempre. Se ele vier depois das folhas completas no cascade, pode sobrescrever regras e quebrar a página.</div>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          ${Object.entries(BLOCK_POSITIONS)
-            .map(([pos, label]) => {
-              const n = fc[pos].diffCount;
-              return `
-            <div class="p-3 border rounded-[6px] text-xs ${
-              pos === productionPosition ? "border-obsidian" : "border-hairline"
-            }">
-              <div class="flex items-center gap-1.5">
-                <span class="w-1.5 h-1.5 rounded-full ${n === 0 ? "bg-emerald-500" : "bg-rose-500"}"></span>
-                <span class="font-medium text-obsidian">${n === 0 ? "Seguro" : `${n} diferença${n === 1 ? "" : "s"}`}</span>
-                ${pos === productionPosition ? '<span class="text-graphite">· posição escolhida</span>' : ""}
-              </div>
-              <div class="text-graphite mt-1">${escapeHtml(label)}</div>
-            </div>`;
-            })
-            .join("")}
-        </div>
-        ${
-          prodBreaks && safePositions.length > 0
-            ? `<div class="p-3 bg-amber-50/60 border border-amber-200 rounded-[6px] text-xs text-amber-900">
-                Na posição escolhida o bloco quebra a página, mas em <strong>${safePositions
-                  .map((p) => escapeHtml(BLOCK_POSITIONS[p]))
-                  .join(" / ")}</strong> não. Mude onde o bloco é impresso no Drupal, ou remova o bloco depois que o CSS completo carregar.
-              </div>`
-            : prodBreaks
-              ? `<div class="p-3 bg-rose-50/50 border border-rose-200 rounded-[6px] text-xs text-rose-800">
-                  O bloco altera a página final em qualquer posição: alguma regra do CSS crítico tem prioridade (especificidade ou <code>!important</code>) sobre a original. Ajuste os seletores excluídos ou remova o bloco depois que o CSS completo carregar.
-                </div>`
-              : ""
-        }
-        ${prodBreaks ? renderDiffGroups(fc[productionPosition].groups, "") : ""}
-      </div>
-
-      <!-- Test A -->
-      <div class="space-y-3 pt-4 border-t border-hairline">
-        <div>
-          <div class="text-sm font-medium text-obsidian">Teste A · Primeira pintura (só o CSS crítico, primeira dobra)</div>
-          <div class="text-xs text-graphite mt-0.5">O que o visitante vê antes das folhas completas chegarem.</div>
-        </div>
-        <div class="flex flex-wrap gap-2 text-xs">
-          <span class="px-2.5 py-1 rounded-full border border-hairline"><strong class="font-medium">${fp.counts.layout}</strong> <span class="text-graphite">de layout</span></span>
-          <span class="px-2.5 py-1 rounded-full border border-hairline"><strong class="font-medium">${fp.movedCount}</strong> <span class="text-graphite">elementos mudam de posição/tamanho</span></span>
-          <span class="px-2.5 py-1 rounded-full border border-hairline"><strong class="font-medium">${fp.counts.visual}</strong> <span class="text-graphite">visuais</span></span>
-          <span class="px-2.5 py-1 rounded-full border border-hairline" title="Fundos SVG/data URI removidos de propósito pelo gerador; chegam com o CSS completo"><strong class="font-medium">${fp.counts.expected}</strong> <span class="text-graphite">esperadas (fundos removidos de propósito)</span></span>
-          <span class="px-2.5 py-1 rounded-full border border-hairline"><strong class="font-medium">${fp.pixelDiff.percent}%</strong> <span class="text-graphite">dos pixels diferentes</span></span>
-        </div>
-        ${renderDiffGroups(fp.groups, "Nenhuma diferença de estilo na primeira dobra.")}
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-          ${[
-            ["Original (CSS completo)", result.screenshots.original],
-            ["1ª pintura (só CSS crítico)", result.screenshots.firstPaint],
-            [`Diferença · ${fp.pixelDiff.percent}%`, result.screenshots.diff],
-          ]
-            .map(
-              ([label, b64]) => `
-            <figure class="space-y-1.5">
-              <figcaption class="text-xs text-graphite">${label}</figcaption>
-              <img src="data:image/jpeg;base64,${b64}" alt="${label}"
-                class="w-full max-h-[520px] object-contain object-top border border-hairline rounded-[6px] bg-ash" />
-            </figure>`,
-            )
-            .join("")}
-        </div>
-        <p class="text-[11px] text-graphite">Fontes web também chegam com o CSS completo, então diferenças de texto nas imagens são normais. A tabela compara os estilos computados e é a referência mais precisa.</p>
-      </div>
-    </div>`;
-}
-
-function renderValidationTab() {
-  const v = state.validation;
-  return `
-    <section class="pt-12 pb-2 space-y-3">
-      <div class="text-xs uppercase tracking-wider font-medium text-graphite">Garantia de qualidade</div>
-      <h1 class="text-[34px] sm:text-[44px] font-medium text-obsidian tracking-[-1.44px] leading-[1.12]">Validação Visual</h1>
-      <p class="text-graphite text-[17px] leading-[1.65] max-w-2xl">
-        Injeta o bloco gerado na página real e compara o estilo computado de cada elemento com a página original, em mobile e desktop. Use antes de publicar: se a página final mudar, o bloco vai quebrar o site.
-      </p>
-    </section>
-
-    <div class="card-editorial p-6 sm:p-8 space-y-5">
-      <div class="space-y-2">
-        <label class="text-sm font-medium text-obsidian">URL da página</label>
-        <input type="url" value="${escapeHtml(v.url)}" oninput="state.validation.url = this.value"
-          placeholder="${escapeHtml(urlPlaceholder())}"
-          class="input-prompt w-full px-4 text-sm text-obsidian placeholder:text-smoke bg-paper" />
-        <p class="text-xs text-graphite">Para domínios atrás de WAF/anti-bot, valide pelo ambiente de homologação/staging sem WAF.</p>
-      </div>
-      <div class="space-y-2">
-        <label class="text-sm font-medium text-obsidian">Bloco HTML do CSS crítico</label>
-        <textarea rows="8" oninput="state.validation.blockHtml = this.value" spellcheck="false"
-          placeholder='<style media="(max-width: 991.98px)">...</style>'
-          class="w-full font-mono text-xs p-3 bg-paper text-obsidian rounded-[6px] border border-hairline focus:outline-none focus:border-obsidian resize-y">${escapeHtml(v.blockHtml)}</textarea>
-        <p class="text-xs text-graphite">Preenchido automaticamente pelo botão "Validar visual" de cada resultado, ou cole um bloco já publicado.</p>
-      </div>
-      <div class="space-y-2">
-        <label class="text-sm font-medium text-obsidian">Onde o bloco fica em produção</label>
-        <select onchange="state.validation.position = this.value"
-          class="w-full sm:w-auto px-4 py-2.5 text-sm rounded-full border border-hairline bg-paper text-obsidian">
-          ${Object.entries(BLOCK_POSITIONS)
-            .map(
-              ([pos, label]) =>
-                `<option value="${pos}" ${v.position === pos ? "selected" : ""}>${escapeHtml(label)}</option>`,
-            )
-            .join("")}
-        </select>
-        <p class="text-xs text-graphite">As três posições são testadas; esta define o veredito e o Teste A.</p>
-      </div>
-      <button onclick="runValidation()" ${v.isRunning ? "disabled" : ""} class="btn-filled w-full !py-3.5 text-sm">
-        ${
-          v.isRunning
-            ? `<i class="fas fa-spinner fa-spin text-xs"></i> <span id="validation-step">${escapeHtml(v.step)}</span>`
-            : '<span>Validar bloco</span> <i class="fas fa-arrow-right text-xs"></i>'
-        }
-      </button>
-      ${
-        v.error
-          ? `<div class="p-4 border border-rose-200 bg-rose-50/50 rounded-[6px] text-xs text-rose-800 flex items-start gap-2">
-              <i class="fas fa-circle-exclamation mt-0.5"></i><span>${escapeHtml(v.error)}</span></div>`
-          : ""
-      }
-    </div>
-
-    ${
-      v.report
-        ? `
-      <div class="card-editorial p-6 sm:p-8 space-y-6">
-        <div class="flex items-center justify-between flex-wrap gap-3 pb-2 border-b border-hairline">
-          <div>
-            <h2 class="text-[22px] font-medium text-obsidian">Resultado</h2>
-            <p class="text-xs text-graphite font-mono mt-1">${escapeHtml(v.report.url)}</p>
-          </div>
-          <button onclick="downloadValidationReport()" class="btn-outline text-xs !py-1.5 !px-3">
-            <i class="fas fa-download text-xs"></i> Relatório (.json)
-          </button>
-        </div>
-        ${v.report.results.map((r) => renderViewportReport(r, v.report.position)).join("")}
-      </div>`
-        : ""
-    }
-  `;
-}
 
 // -------------------------------------------------------------
 // Central de configurações (critical.config.json via /api/settings)
@@ -1125,50 +910,843 @@ async function saveSettings() {
   }
 }
 
+
+// -------------------------------------------------------------
+// Render: design system ducktools (AppShell, PageHeader, Options,
+// CriticalCSS, Tabs, Alert, Toast, Dropzone, EmptyState, Skeleton)
+// -------------------------------------------------------------
+
+const NAV = [
+  {
+    label: "// ferramentas",
+    aria: "Ferramentas",
+    items: [
+      ["generate", "CSS crítico", "code"],
+      ["validate", "Validação visual", "split"],
+    ],
+  },
+  {
+    label: "// registro",
+    aria: "Registro",
+    items: [["captures", "Capturas manuais", "history"]],
+  },
+];
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function setExcludedSelectors(text) {
+  state.excludedSelectors = fromLines(text);
+}
+
+function setCombine(value) {
+  state.combineDimensions = value;
+  render();
+}
+
+function startGenerate() {
+  if (state.tab !== "generate") setTab("generate");
+  handleBatchGenerate();
+}
+
+// ---------- Destaque de sintaxe (só envolve o texto em spans: o que o
+// "Copiar" do DS lê com innerText continua idêntico ao gerado) ----------
+
+function highlightCss(css) {
+  let out = "";
+  let buffer = "";
+  const flush = (delimiter) => {
+    const text = buffer;
+    buffer = "";
+    if (!text.trim()) return escapeHtml(text);
+    if (delimiter === "{") {
+      const cls = text.trim().startsWith("@") ? "tk-key" : "tk-sel";
+      return `<span class="${cls}">${escapeHtml(text)}</span>`;
+    }
+    const colon = text.indexOf(":");
+    if (colon === -1) return escapeHtml(text);
+    return `<span class="tk-prop">${escapeHtml(text.slice(0, colon))}</span>${escapeHtml(text.slice(colon))}`;
+  };
+  for (const char of css) {
+    if (char === "{" || char === "}" || char === ";") {
+      out += flush(char) + char;
+    } else {
+      buffer += char;
+    }
+  }
+  return out + escapeHtml(buffer);
+}
+
+function highlightBlock(html) {
+  return html
+    .split(/(<!--[\s\S]*?-->|<\/?style[^>]*>)/)
+    .map((part) => {
+      if (part.startsWith("<!--")) return `<span class="tk-com">${escapeHtml(part)}</span>`;
+      if (/^<\/?style/.test(part)) return `<span class="tk-key">${escapeHtml(part)}</span>`;
+      return highlightCss(part);
+    })
+    .join("");
+}
+
+// ---------- Casca ----------
+
+function renderSidebar() {
+  const link = ([tab, label, iconName]) => {
+    const count =
+      tab === "captures" && state.captures.length
+        ? `<span class="cd-side__count" aria-label="${plural(state.captures.length, "captura", "capturas")}">${state.captures.length}</span>`
+        : tab === "validate" && state.validation.isRunning
+          ? '<span class="cd-side__count" aria-label="Validação em andamento">…</span>'
+          : "";
+    return `<a class="cd-side__link" href="${TAB_HASHES[tab] || "#"}" data-action="setTab" data-arg="${tab}"${state.tab === tab ? ' aria-current="page"' : ""}>${icon(iconName)}<span class="cd-side__text">${label}</span>${count}</a>`;
+  };
+
+  return `
+    <aside class="cd-side" aria-label="Navegação">
+      <div class="cd-side__brand">
+        <img class="cd-logo-dark" src="${logoDark}" alt="ducktools">
+        <img class="cd-logo-light" src="${logoLight}" alt="ducktools">
+        <img class="cd-side__brand-mark" src="${logoMark}" alt="ducktools">
+      </div>
+      ${NAV.map(
+        (group) => `
+        <nav class="cd-side__group" aria-label="${group.aria}">
+          <p class="cd-side__label">${group.label}</p>
+          ${group.items.map(link).join("")}
+        </nav>`,
+      ).join("")}
+      <div class="cd-side__foot">${link(["settings", "Configurações", "settings"])}</div>
+    </aside>`;
+}
+
+function renderTopbar() {
+  const app = document.getElementById("app");
+  const expanded = app
+    ? !app.classList.contains("is-collapsed") || app.classList.contains("is-side-open")
+    : true;
+  const theme = document.documentElement.getAttribute("data-theme");
+  const validCount = state.urls.filter((u) => u.trim() !== "").length;
+
+  return `
+    <header class="cd-top">
+      <button class="cd-icon-btn" type="button" data-cd-sidebar-toggle aria-expanded="${expanded}" aria-label="Alternar barra lateral">${icon("sidebar")}</button>
+      <span class="dt-crumb"><span class="dt-crumb__root">ducktools</span><span aria-hidden="true">/</span>${PAGE_TITLES[state.tab] || "CSS crítico"}</span>
+      <span class="cd-top__spacer"></span>
+      <button class="cd-round-btn cd-theme-toggle dt-theme-btn" type="button" data-cd-theme-toggle aria-label="${theme === "light" ? "Usar tema escuro" : "Usar tema claro"}">${icon("sun", "cd-i-sun")}${icon("moon", "cd-i-moon")}</button>
+      <button class="cd-btn cd-btn--primary cd-btn--sm" type="button" data-action="startGenerate" ${state.tab === "generate" ? "data-needs-urls" : ""} ${state.isLoading || (state.tab === "generate" && validCount === 0) ? "disabled" : ""}>
+        ${icon(state.isLoading ? "clock" : "code")}${state.isLoading ? "Gerando…" : "Gerar"}
+      </button>
+    </header>`;
+}
+
+function renderPageHead({ title, meta = [], actions = "" }) {
+  return `
+    <div class="cd-page-head">
+      <div class="cd-page-head__text">
+        <h1 class="cd-page-head__title">${title}</h1>
+        ${meta.length ? `<p class="cd-page-head__meta">${meta.map((m) => `<span>${m}</span>`).join("")}</p>` : ""}
+      </div>
+      ${actions ? `<div class="cd-page-head__actions">${actions}</div>` : ""}
+    </div>`;
+}
+
+function renderAlert({ tone = "critical", title, text = "", actions = "" }) {
+  const iconName = tone === "good" ? "check" : tone === "info" ? "clock" : "alert";
+  return `
+    <div class="cd-alert cd-alert--${tone}"${tone === "critical" ? ' role="alert"' : ""}>
+      <span class="cd-alert__icon">${icon(iconName)}</span>
+      <div class="cd-alert__body">
+        <p class="cd-alert__title">${title}</p>
+        ${text ? `<p class="cd-alert__text">${text}</p>` : ""}
+      </div>
+      ${actions ? `<div class="cd-alert__actions">${actions}</div>` : ""}
+    </div>`;
+}
+
+function renderStatus(tone, label) {
+  return `<span class="cd-status cd-status--${tone}"><span class="cd-status__dot" aria-hidden="true"></span>${label}</span>`;
+}
+
+function renderEmpty({ iconName, title, text, action = "" }) {
+  return `
+    <div class="cd-empty">
+      <span class="cd-empty__art">${icon(iconName)}</span>
+      <p class="cd-empty__title">${title}</p>
+      <p class="cd-empty__text">${text}</p>
+      ${action}
+    </div>`;
+}
+
+// ---------- CSS crítico (gerar) ----------
+
+function renderUrlsCard() {
+  const validCount = state.urls.filter((u) => u.trim() !== "").length;
+  const progress = state.batchProgress;
+
+  const list = state.showBatchPaste
+    ? `
+      <div class="cd-field">
+        <label class="cd-field__label" for="batch-paste-textarea">Uma URL por linha</label>
+        <textarea id="batch-paste-textarea" class="cd-textarea dt-mono" rows="7" spellcheck="false"
+          placeholder="https://www.example.com/pagina-1&#10;https://www.example.com/pagina-2">${escapeHtml(state.urls.filter((u) => u.trim()).join("\n"))}</textarea>
+        <p class="cd-field__hint">Linhas vazias são ignoradas. Colar várias linhas num campo também separa as URLs.</p>
+      </div>
+      <div class="dt-actions">
+        <button class="cd-btn cd-btn--outline cd-btn--sm" type="button" data-action="toggleBatchPaste">Cancelar</button>
+        <button class="cd-btn cd-btn--ink cd-btn--sm" type="button" data-action="applyBatchUrls">${icon("check")}Usar estas URLs</button>
+      </div>`
+    : `
+      <ol class="dt-urls">
+        ${state.urls
+          .map(
+            (url, index) => `
+          <li class="dt-url">
+            <span class="dt-url__n" aria-hidden="true">${String(index + 1).padStart(2, "0")}</span>
+            <input class="cd-input url-input" type="url" value="${escapeHtml(url)}"
+              aria-label="URL ${index + 1}" placeholder="${escapeHtml(urlPlaceholder())}"
+              data-bind="url" data-index="${index}" />
+            ${
+              state.urls.length > 1
+                ? `<button class="cd-icon-btn" type="button" data-action="removeUrl" data-arg="${index}" aria-label="Remover URL ${index + 1}">${icon("close")}</button>`
+                : '<span class="dt-url__spacer"></span>'
+            }
+          </li>`,
+          )
+          .join("")}
+      </ol>
+      <div class="dt-actions dt-actions--between">
+        <button class="cd-btn cd-btn--outline cd-btn--sm" type="button" data-action="addUrl">${icon("plus")}Adicionar URL</button>
+        ${
+          validCount > 0 || state.urls.length > 1
+            ? `<button class="cd-btn cd-btn--outline cd-btn--sm" type="button" data-action="clearUrls">${icon("close")}Limpar lista</button>`
+            : ""
+        }
+      </div>`;
+
+  return `
+    <section class="cd-card" aria-labelledby="urls-title">
+      <div class="cd-card__head">
+        <div>
+          <h2 class="cd-card__title" id="urls-title">URLs</h2>
+          <p class="cd-card__sub" id="valid-urls-count">${validCount} URL${validCount === 1 ? "" : "s"} válida${validCount === 1 ? "" : "s"} para processamento</p>
+        </div>
+        <div class="cd-card__actions">
+          <button class="cd-btn cd-btn--outline cd-btn--sm" type="button" data-action="toggleBatchPaste" aria-pressed="${state.showBatchPaste}">
+            ${icon(state.showBatchPaste ? "menu" : "plus")}${state.showBatchPaste ? "Uma por campo" : "Colar em lote"}
+          </button>
+        </div>
+      </div>
+
+      ${list}
+
+      ${
+        progress
+          ? `
+        <div class="dt-progress">
+          <div class="dt-progress__row">
+            <span>Processando com o navegador automatizado…</span>
+            <span id="batch-progress-label" class="dt-mono">${progress.completed} / ${progress.total}</span>
+          </div>
+          <div class="cd-queue__bar dt-progress__bar" role="progressbar" aria-label="Progresso do lote"
+            aria-valuemin="0" aria-valuemax="${progress.total}" aria-valuenow="${progress.completed}">
+            <span id="batch-progress-bar" style="width:${(progress.completed / progress.total) * 100}%"></span>
+          </div>
+        </div>`
+          : ""
+      }
+
+      ${state.error ? renderAlert({ title: "Não foi possível gerar", text: escapeHtml(state.error) }) : ""}
+
+      <div class="cd-card__foot">
+        <span>Até 3 URLs em paralelo, nunca duas do mesmo domínio.</span>
+        <button class="cd-btn cd-btn--primary" type="button" data-action="handleBatchGenerate" data-needs-urls ${state.isLoading || validCount === 0 ? "disabled" : ""}>
+          ${
+            state.isLoading
+              ? `${icon("clock")}Processando ${plural(validCount, "URL", "URLs")}…`
+              : `${icon("code")}<span id="generate-label">${generateLabel(validCount)}</span>`
+          }
+        </button>
+      </div>
+    </section>`;
+}
+
+function renderOptionsCard() {
+  const toggle = (key, label, help) => `
+    <div class="cd-opts__row">
+      <label class="cd-toggle">${label}<input type="checkbox" ${state[key] ? "checked" : ""} data-bind="option" data-field="${key}" /></label>
+      <p class="cd-opts__help">${help}</p>
+    </div>`;
+
+  return `
+    <section class="cd-card" aria-labelledby="opts-title">
+      <h2 class="cd-card__title" id="opts-title">Opções</h2>
+      <div class="cd-opts">
+        <div class="cd-opts__row">
+          <span class="cd-opts__label" id="output-mode">Saída</span>
+          <div class="cd-segmented" role="group" aria-labelledby="output-mode">
+            <button class="cd-segmented__opt" type="button" aria-pressed="${!state.combineDimensions}" data-action="setCombine" data-arg="false">Mobile + desktop</button>
+            <button class="cd-segmented__opt" type="button" aria-pressed="${state.combineDimensions}" data-action="setCombine" data-arg="true">Arquivo único</button>
+          </div>
+          <p class="cd-opts__help">Dois blocos <code>&lt;style media&gt;</code> (recomendado no Drupal) ou uma folha só com a união das viewports, que pesa mais.</p>
+        </div>
+
+        <div class="cd-opts__row">
+          <span class="cd-opts__label">Viewports da primeira dobra</span>
+          <dl class="cd-kv dt-kv">
+            ${Object.values(presetConfigs)
+              .map(
+                (c) => `<dt>${c.device === "mobile" ? "Mobile" : "Desktop"}</dt><dd class="dt-mono">${c.width} × ${c.height} · ${c.device === "mobile" ? "≤ 991,98 px" : "≥ 992 px"}</dd>`,
+              )
+              .join("")}
+          </dl>
+          <p class="cd-opts__help">Fixas: viewports intermediárias só incham o bloco.</p>
+        </div>
+
+        ${toggle(
+          "aggressivePruning",
+          "Poda agressiva de regras",
+          "Tira :hover/:active, @media print e variáveis :root sem uso na dobra. Até 60% menos peso.",
+        )}
+        ${toggle(
+          "isolateFirstFold",
+          "Isolar a primeira dobra",
+          "Não rola a página antes da captura: carrosséis, modais e lazy load de baixo ficam fora do CSS.",
+        )}
+        ${toggle(
+          "ignoreHeadInlineStyles",
+          "Ignorar &lt;style&gt; do &lt;head&gt;",
+          "Descarta o CSS inline do &lt;head&gt; (ex.: um crítico antigo). Desligue em sites com CSS-in-JS.",
+        )}
+
+        <div class="cd-opts__row">
+          <label class="cd-opts__label" for="excluded-selectors">Seletores excluídos</label>
+          <textarea id="excluded-selectors" class="cd-textarea dt-mono dt-textarea--sm" rows="3" spellcheck="false"
+            data-bind="excluded">${escapeHtml(lines(state.excludedSelectors))}</textarea>
+          <p class="cd-opts__help">Um por linha. Saem do snapshot e do resultado. O padrão vem das Configurações.</p>
+        </div>
+      </div>
+    </section>`;
+}
+
+function renderResultViews(urlResult, urlIndex) {
+  const ok = (urlResult.configs || []).filter((c) => c.success);
+  const views = [
+    {
+      key: "block",
+      label: "Bloco HTML",
+      file: "critical-block.html",
+      code: highlightBlock(buildHtmlMediaBlock(urlResult)),
+    },
+    ...ok.map((c) => {
+      const device = c.config?.device || c.config?.name || "css";
+      const label = ok.length === 1 ? "Combinado" : device === "mobile" ? "Mobile" : device === "desktop" ? "Desktop" : c.config?.name;
+      return {
+        key: device,
+        label,
+        file: `critical-${String(label).toLowerCase()}.css`,
+        code: highlightCss(c.css || ""),
+      };
+    }),
+  ];
+  const active = views.some((v) => v.key === state.resultTabs[urlIndex])
+    ? state.resultTabs[urlIndex]
+    : "block";
+  const id = (key) => `r${urlIndex}-${key}`;
+
+  return `
+    <div class="cd-tabs" role="tablist" aria-label="Saída de ${escapeHtml(urlResult.url)}">
+      ${views
+        .map(
+          (v) => `<button class="cd-tab" role="tab" type="button" id="${id(v.key)}" aria-controls="${id(v.key)}-panel"
+            aria-selected="${v.key === active}" ${v.key === active ? "" : 'tabindex="-1"'}
+            data-result-tab="${urlIndex}" data-view="${v.key}">${v.label}</button>`,
+        )
+        .join("")}
+    </div>
+    ${views
+      .map(
+        (v) => `
+      <div class="cd-tabpanel" role="tabpanel" id="${id(v.key)}-panel" aria-labelledby="${id(v.key)}" tabindex="0" ${v.key === active ? "" : "hidden"}>
+        <figure class="cd-code cd-code--out dt-code">
+          <div class="cd-code__head">
+            <span class="cd-code__lang">${v.file}</span>
+            <button class="cd-code__copy" type="button">Copiar</button>
+          </div>
+          <pre><code>${v.code}</code></pre>
+        </figure>
+      </div>`,
+      )
+      .join("")}`;
+}
+
+function renderResult(urlResult, urlIndex) {
+  const ok = (urlResult.configs || []).filter((c) => c.success);
+  let host = urlResult.url;
+  try {
+    host = new URL(urlResult.url).hostname;
+  } catch {}
+
+  const status = urlResult.success
+    ? renderStatus("good", "Pronto")
+    : urlResult.blocked
+      ? renderStatus("serious", "Bloqueado")
+      : renderStatus("critical", "Erro");
+
+  const meta = [
+    urlResult.processingTime ? formatTime(urlResult.processingTime) : "",
+    urlResult.strategy === "manual-capture" ? "via captura manual" : "",
+  ].filter(Boolean);
+
+  const sizes = ok
+    .map((c) => {
+      const device = c.config?.device;
+      const label = ok.length === 1 ? "Combinado" : device === "mobile" ? "Mobile" : "Desktop";
+      return `<span class="dt-size"><span class="cd-badge cd-badge--mono">${label} · ${formatFileSize(c.gzipSize)} gzip</span>${renderBudgetBadge(c.budget)}</span>`;
+    })
+    .join("");
+
+  const fixes = (urlResult.pageFixes || [])
+    .map(
+      (fix) =>
+        `<span class="cd-badge ${fix.applied ? "" : "cd-badge--regressed"}" title="${escapeHtml(fix.label)}">${icon(fix.applied ? "wrench" : "alert")}${escapeHtml(fix.id)}</span>`,
+    )
+    .join("");
+
+  return `
+    <article class="dt-result">
+      <header class="dt-result__head">
+        <div class="dt-result__id">
+          <p class="dt-result__host">${escapeHtml(host)}</p>
+          <span class="cd-url" title="${escapeHtml(urlResult.url)}">${escapeHtml(urlResult.url)}</span>
+          ${meta.length ? `<p class="dt-result__meta">${meta.join(" · ")}</p>` : ""}
+        </div>
+        ${status}
+      </header>
+
+      ${sizes || fixes ? `<div class="cd-out-meta">${sizes}${fixes}</div>` : ""}
+
+      ${
+        urlResult.error
+          ? renderAlert({
+              tone: urlResult.blocked ? "warning" : "critical",
+              title: urlResult.blocked ? "Página bloqueada" : "Falha ao gerar",
+              text: escapeHtml(urlResult.error),
+              actions: urlResult.blocked
+                ? `<button class="cd-btn cd-btn--outline cd-btn--sm" type="button" data-action="setTab" data-arg="captures">Captura manual</button>`
+                : "",
+            })
+          : ""
+      }
+
+      ${
+        urlResult.success
+          ? `
+        ${renderResultViews(urlResult, urlIndex)}
+        <div class="dt-actions">
+          <button class="cd-btn cd-btn--ink cd-btn--sm copy-html-block-btn" type="button" data-url-index="${urlIndex}">${icon("code")}<span>Copiar bloco</span></button>
+          <button class="cd-btn cd-btn--outline cd-btn--sm download-html-block-btn" type="button" data-url-index="${urlIndex}">${icon("download")}Baixar .html</button>
+          <button class="cd-btn cd-btn--outline cd-btn--sm validate-block-btn" type="button" data-url-index="${urlIndex}">${icon("split")}Validar visual</button>
+        </div>`
+          : ""
+      }
+    </article>`;
+}
+
+function renderResults() {
+  if (state.results.length === 0) {
+    if (state.isLoading) {
+      return `
+        <section class="cd-card" aria-busy="true" aria-label="Carregando resultado">
+          <span class="cd-skel" style="height:14px;width:30%"></span>
+          <span class="cd-skel" style="height:24px;width:55%"></span>
+          <span class="cd-skel" style="height:180px"></span>
+        </section>`;
+    }
+    return `
+      <section class="cd-card">
+        ${renderEmpty({
+          iconName: "code",
+          title: "Nenhum CSS crítico gerado ainda",
+          text: "Informe as URLs e clique em Gerar. Cada página sai com um bloco mobile e um desktop, prontos para colar no Drupal.",
+        })}
+      </section>`;
+  }
+
+  const successfulUrls = state.results.filter((r) => r.success).length;
+  const failed = state.results.length - successfulUrls;
+
+  return `
+    <section class="cd-card" id="results-section" aria-labelledby="results-title">
+      <div class="cd-card__head">
+        <div>
+          <h2 class="cd-card__title" id="results-title">Resultado</h2>
+          <p class="cd-card__sub">${successfulUrls} de ${plural(state.results.length, "URL processada", "URLs processadas")}${failed ? ` · ${plural(failed, "falha", "falhas")}` : ""}</p>
+        </div>
+        <div class="cd-card__actions">
+          ${
+            failed && state.lastJobId
+              ? `<button class="cd-btn cd-btn--outline cd-btn--sm" type="button" data-action="handleRetryFailed" ${state.isLoading ? "disabled" : ""}>${icon("refresh")}Reprocessar falhas</button>`
+              : ""
+          }
+          <button class="cd-btn cd-btn--outline cd-btn--sm" type="button" data-action="exportBatchResults">${icon("download")}JSON</button>
+          <button class="cd-btn cd-btn--outline cd-btn--sm" type="button" data-action="handleDownloadAll" ${successfulUrls === 0 ? "disabled" : ""}>${icon("download")}Baixar todos (.html)</button>
+        </div>
+      </div>
+      <div class="dt-results">
+        ${state.results.map(renderResult).join("")}
+      </div>
+    </section>
+
+    <section class="cd-card" aria-labelledby="howto-title">
+      <h2 class="cd-card__title" id="howto-title">Como aplicar no Drupal</h2>
+      <ol class="dt-steps">
+        <li>Crie ou edite um bloco personalizado (ex.: <em>CSS crítico</em>).</li>
+        <li>Use o formato de texto <strong>Full HTML</strong>, para aceitar <code>&lt;style&gt;</code>.</li>
+        <li>Cole o bloco e posicione no topo da página. Confira antes na <a href="#validacao" data-action="setTab" data-arg="validate">Validação visual</a>.</li>
+        <li>Carregue o CSS completo de forma assíncrona (<code>rel="preload"</code> + <code>onload</code>): o bloco segura a primeira pintura sem layout shift.</li>
+      </ol>
+    </section>`;
+}
+
+function renderGeneratePage() {
+  return `
+    ${renderPageHead({
+      title: "CSS crítico",
+      meta: [
+        `${icon("monitor")}Mobile 393 × 852 · Desktop 1920 × 1080`,
+        `Teto de 14,6 KB gzip por viewport`,
+        state.combineDimensions ? "Arquivo único" : "Blocos <code>&lt;style media&gt;</code>",
+      ],
+    })}
+    <div class="cd-grid cd-grid--main">
+      ${renderUrlsCard()}
+      ${renderOptionsCard()}
+    </div>
+    ${renderResults()}`;
+}
+
+// ---------- Validação visual ----------
+
+function renderVerdictBadge(verdict) {
+  const v = VERDICTS[verdict] || VERDICTS.error;
+  return renderStatus(v.tone, v.label);
+}
+
+function renderDiffGroups(groups, emptyText) {
+  if (!groups || groups.length === 0) {
+    return emptyText ? `<p class="dt-help">${emptyText}</p>` : "";
+  }
+  return `
+    <div class="cd-table-wrap">
+      <table class="cd-table dt-diff">
+        <caption class="cd-sr">Diferenças de estilo computado</caption>
+        <thead>
+          <tr>
+            <th scope="col" class="is-num">Qtd.</th>
+            <th scope="col">Elemento</th>
+            <th scope="col">Propriedade</th>
+            <th scope="col">Original</th>
+            <th scope="col">Com o bloco</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${groups
+            .map(
+              (g) => `
+            <tr>
+              <td class="is-num">${g.count}×</td>
+              <td class="dt-mono" title="${escapeHtml(g.path)}">${escapeHtml(g.element)}</td>
+              <td class="dt-mono">${escapeHtml(g.prop)}${g.kind === "layout" ? ' <span class="cd-badge">layout</span>' : ""}</td>
+              <td class="dt-mono dt-before">${escapeHtml(g.before)}</td>
+              <td class="dt-mono dt-after">${escapeHtml(g.after)}</td>
+            </tr>`,
+            )
+            .join("")}
+        </tbody>
+      </table>
+    </div>`;
+}
+
+function renderViewportReport(result, productionPosition) {
+  const { viewport } = result;
+  const head = `
+    <header class="dt-result__head">
+      <div class="dt-result__id">
+        <p class="dt-result__host">${icon("monitor")}${viewport.name === "mobile" ? "Mobile" : viewport.name === "desktop" ? "Desktop" : escapeHtml(viewport.name)}</p>
+        <p class="dt-result__meta dt-mono">${viewport.width} × ${viewport.height}</p>
+      </div>
+      ${renderVerdictBadge(result.verdict)}
+    </header>`;
+
+  if (result.verdict === "error") {
+    return `<article class="dt-result">${head}${renderAlert({ title: "Não foi possível validar", text: escapeHtml(result.error) })}</article>`;
+  }
+
+  const fc = result.finalCascade;
+  const fp = result.firstPaint;
+  const safePositions = Object.keys(BLOCK_POSITIONS).filter((p) => fc[p]?.diffCount === 0);
+  const prodBreaks = fc[productionPosition].diffCount > 0;
+
+  return `
+    <article class="dt-result">
+      ${head}
+      <p class="dt-help">${VERDICTS[result.verdict].text}${
+        result.removedOldBlocks
+          ? ` ${plural(result.removedOldBlocks, "bloco crítico antigo da página foi removido", "blocos críticos antigos da página foram removidos")} para o teste.`
+          : ""
+      }</p>
+
+      <div class="dt-test">
+        <h3 class="dt-h3">Teste B · Página final, depois de todo o CSS</h3>
+        <p class="dt-help">O bloco fica no HTML para sempre. Se vier depois das folhas completas no cascade, pode sobrescrever regras e quebrar a página.</p>
+        <ul class="dt-positions">
+          ${Object.entries(BLOCK_POSITIONS)
+            .map(([pos, label]) => {
+              const n = fc[pos].diffCount;
+              return `
+            <li class="dt-pos"${pos === productionPosition ? ' aria-current="true"' : ""}>
+              ${n === 0 ? renderStatus("good", "Seguro") : renderStatus("critical", plural(n, "diferença", "diferenças"))}
+              <span class="dt-pos__label">${escapeHtml(label)}</span>
+              ${pos === productionPosition ? '<span class="dt-pos__chosen">posição escolhida</span>' : ""}
+            </li>`;
+            })
+            .join("")}
+        </ul>
+        ${
+          prodBreaks && safePositions.length > 0
+            ? renderAlert({
+                tone: "warning",
+                title: "Quebra só na posição escolhida",
+                text: `Em <strong>${safePositions.map((p) => escapeHtml(BLOCK_POSITIONS[p])).join(" / ")}</strong> o bloco não altera a página. Mude onde ele é impresso no Drupal, ou remova o bloco depois que o CSS completo carregar.`,
+              })
+            : prodBreaks
+              ? renderAlert({
+                  title: "Quebra em qualquer posição",
+                  text: "Alguma regra do CSS crítico tem prioridade (especificidade ou <code>!important</code>) sobre a original. Ajuste os seletores excluídos ou remova o bloco depois que o CSS completo carregar.",
+                })
+              : ""
+        }
+        ${prodBreaks ? renderDiffGroups(fc[productionPosition].groups, "") : ""}
+      </div>
+
+      <div class="dt-test">
+        <h3 class="dt-h3">Teste A · Primeira pintura, só com o CSS crítico</h3>
+        <p class="dt-help">O que o visitante vê antes das folhas completas chegarem.</p>
+        <div class="cd-out-meta">
+          <span class="cd-badge cd-badge--mono">${fp.counts.layout} de layout</span>
+          <span class="cd-badge cd-badge--mono">${plural(fp.movedCount, "elemento muda", "elementos mudam")} de lugar</span>
+          <span class="cd-badge cd-badge--mono">${fp.counts.visual} visuais</span>
+          <span class="cd-badge cd-badge--mono" title="Fundos SVG/data URI removidos de propósito pelo gerador; chegam com o CSS completo">${fp.counts.expected} esperadas</span>
+          <span class="cd-badge cd-badge--mono">${fp.pixelDiff.percent}% dos pixels</span>
+        </div>
+        ${renderDiffGroups(fp.groups, "Nenhuma diferença de estilo na primeira dobra.")}
+        <div class="dt-shots">
+          ${[
+            ["Original (CSS completo)", result.screenshots.original],
+            ["1ª pintura (só o crítico)", result.screenshots.firstPaint],
+            [`Diferença · ${fp.pixelDiff.percent}%`, result.screenshots.diff],
+          ]
+            .map(
+              ([label, b64]) => `
+            <figure class="dt-shot">
+              <img src="data:image/jpeg;base64,${b64}" alt="${label}" loading="lazy" />
+              <figcaption>${label}</figcaption>
+            </figure>`,
+            )
+            .join("")}
+        </div>
+        <p class="dt-help">Fontes web também chegam com o CSS completo, então diferenças de texto nas imagens são normais. A tabela compara estilos computados e é a referência mais precisa.</p>
+      </div>
+    </article>`;
+}
+
+function renderValidationTab() {
+  const v = state.validation;
+  return `
+    ${renderPageHead({
+      title: "Validação visual",
+      meta: [`${icon("monitor")}Mobile e desktop`, "3 posições do bloco testadas", "Estilo computado + pixels"],
+    })}
+
+    <section class="cd-card" aria-labelledby="validate-title">
+      <div class="cd-card__head">
+        <div>
+          <h2 class="cd-card__title" id="validate-title">Bloco a validar</h2>
+          <p class="cd-card__sub">Injeta o bloco na página real e compara cada elemento com a original. Se a página final mudar, o bloco quebra o site.</p>
+        </div>
+      </div>
+      <div class="cd-form">
+        <div class="cd-field">
+          <label class="cd-field__label" for="v-url">URL da página</label>
+          <input class="cd-input" id="v-url" type="url" value="${escapeHtml(v.url)}" data-bind="validation" data-field="url"
+            placeholder="${escapeHtml(urlPlaceholder())}" />
+          <p class="cd-field__hint">Domínio atrás de WAF/anti-bot? Valide pela homologação/staging sem WAF.</p>
+        </div>
+        <div class="cd-field">
+          <label class="cd-field__label" for="v-block">Bloco HTML do CSS crítico</label>
+          <textarea class="cd-textarea dt-mono" id="v-block" rows="8" spellcheck="false" data-bind="validation" data-field="blockHtml"
+            placeholder='<style media="(max-width: 991.98px)">…</style>'>${escapeHtml(v.blockHtml)}</textarea>
+          <p class="cd-field__hint">Vem preenchido pelo "Validar visual" de cada resultado, ou cole um bloco já publicado.</p>
+        </div>
+        <div class="cd-field">
+          <label class="cd-field__label" for="v-pos">Onde o bloco fica em produção</label>
+          <select class="cd-select dt-select" id="v-pos" data-bind="validation" data-field="position">
+            ${Object.entries(BLOCK_POSITIONS)
+              .map(([pos, label]) => `<option value="${pos}" ${v.position === pos ? "selected" : ""}>${escapeHtml(label)}</option>`)
+              .join("")}
+          </select>
+          <p class="cd-field__hint">As três posições são testadas; esta define o veredito e o Teste A.</p>
+        </div>
+        <div class="dt-actions">
+          <button class="cd-btn cd-btn--primary" type="button" data-action="runValidation" ${v.isRunning ? "disabled" : ""}>
+            ${icon(v.isRunning ? "clock" : "split")}${v.isRunning ? "Validando…" : "Validar bloco"}
+          </button>
+          ${v.isRunning ? `<span class="dt-step" role="status" id="validation-step">${escapeHtml(v.step)}</span>` : ""}
+        </div>
+        ${v.error ? renderAlert({ title: "A validação falhou", text: escapeHtml(v.error) }) : ""}
+      </div>
+    </section>
+
+    ${
+      v.report
+        ? `
+      <section class="cd-card" aria-labelledby="report-title">
+        <div class="cd-card__head">
+          <div>
+            <h2 class="cd-card__title" id="report-title">Resultado</h2>
+            <p class="cd-card__sub"><span class="cd-url">${escapeHtml(v.report.url)}</span></p>
+          </div>
+          <div class="cd-card__actions">
+            <button class="cd-btn cd-btn--outline cd-btn--sm" type="button" data-action="downloadValidationReport">${icon("download")}Relatório (.json)</button>
+          </div>
+        </div>
+        <div class="dt-results">
+          ${v.report.results.map((r) => renderViewportReport(r, v.report.position)).join("")}
+        </div>
+      </section>`
+        : v.isRunning
+          ? `<section class="cd-card" aria-busy="true" aria-label="Validando"><span class="cd-skel" style="height:14px;width:30%"></span><span class="cd-skel" style="height:120px"></span><span class="cd-skel" style="height:220px"></span></section>`
+          : ""
+    }`;
+}
+
+// ---------- Capturas manuais ----------
+
+function renderCapturesTab() {
+  const captures = state.captures;
+  return `
+    ${renderPageHead({
+      title: "Capturas manuais",
+      meta: ["Para páginas atrás de WAF / anti-bot (Akamai, Cloudflare, Datadome)"],
+    })}
+
+    <div class="cd-grid cd-grid--main">
+      <section class="cd-card" aria-labelledby="bookmarklet-title">
+        <h2 class="cd-card__title" id="bookmarklet-title">Capturar pelo seu navegador</h2>
+        <ol class="dt-steps">
+          <li>Arraste o botão abaixo para a barra de favoritos.</li>
+          <li>Abra a página bloqueada no seu navegador de sempre e clique no favorito.</li>
+          <li>A captura chega aqui sozinha. Se o site barrar o envio, ela é baixada como <code>.json</code>: solte o arquivo ao lado.</li>
+          <li>Na próxima geração, se o acesso automático àquela URL for bloqueado, a captura é usada no lugar.</li>
+        </ol>
+        <div class="dt-actions">
+          <a class="cd-btn cd-btn--outline cd-btn--sm dt-bookmarklet" href="${buildBookmarklet()}" data-action="noop" title="Arraste para a barra de favoritos">${icon("download")}Capturar página crítica</a>
+        </div>
+        <p class="dt-help">Melhor ainda, quando existir: gere a partir de um ambiente sem WAF (homologação/staging). Os caminhos de imagens do próprio site saem relativos (<code>/themes/…</code>), então o bloco funciona em produção.</p>
+      </section>
+
+      <div class="cd-drop" id="capture-drop">
+        <span class="cd-drop__icon">${icon("upload")}</span>
+        <p class="cd-drop__title">Solte capturas .json aqui</p>
+        <p class="cd-drop__hint">Arquivos baixados pelo favorito · vários de uma vez</p>
+        <button class="cd-btn cd-btn--outline cd-btn--sm" type="button" data-cd-pick>Escolher arquivos</button>
+        <label class="cd-sr" for="capture-files">Capturas (.json)</label>
+        <input id="capture-files" type="file" accept=".json,application/json" multiple>
+      </div>
+    </div>
+
+    <section class="cd-card" aria-labelledby="captures-title">
+      <div class="cd-card__head">
+        <div>
+          <h2 class="cd-card__title" id="captures-title">Páginas capturadas</h2>
+          <p class="cd-card__sub">${captures.length ? plural(captures.length, "captura salva", "capturas salvas") : "Nenhuma captura salva"}</p>
+        </div>
+      </div>
+      ${
+        captures.length
+          ? `
+        <ul class="cd-queue">
+          ${captures
+            .map(
+              (capture) => `
+            <li class="cd-queue__item">
+              <span class="cd-queue__type" aria-hidden="true">json</span>
+              <div style="min-width:0">
+                <p class="cd-queue__name" title="${escapeHtml(capture.url)}">${escapeHtml(capture.url)}</p>
+                <p class="cd-queue__sizes">${capture.capturedAt ? `capturada em ${new Date(capture.capturedAt).toLocaleString("pt-BR")}` : "data desconhecida"}</p>
+              </div>
+              <span class="cd-badge cd-badge--mono">${formatFileSize(capture.size)}</span>
+              <button class="cd-icon-btn delete-capture-btn" type="button" data-url="${escapeHtml(capture.url)}" aria-label="Excluir captura de ${escapeHtml(capture.url)}">${icon("close")}</button>
+            </li>`,
+            )
+            .join("")}
+        </ul>`
+          : renderEmpty({
+              iconName: "history",
+              title: "Nada capturado ainda",
+              text: "As páginas que você capturar pelo favorito aparecem aqui e entram na geração quando o acesso automático for bloqueado.",
+            })
+      }
+    </section>`;
+}
+
+// ---------- Configurações ----------
+
 function renderSettingsField({ field, label, help, rows = 0, placeholder = "", mono = true }) {
   const value = escapeHtml(state.settings.form[field]);
-  const common = `oninput="updateSettingsField('${field}', this.value)" spellcheck="false" placeholder="${escapeHtml(placeholder)}"`;
+  const id = `set-${field}`;
+  const common = `id="${id}" data-bind="setting" data-field="${field}" spellcheck="false" placeholder="${escapeHtml(placeholder)}"`;
   const input = rows
-    ? `<textarea rows="${rows}" ${common}
-        class="w-full ${mono ? "font-mono" : ""} text-xs p-3 bg-paper text-obsidian rounded-[6px] border border-hairline focus:outline-none focus:border-obsidian resize-y">${value}</textarea>`
-    : `<input type="text" value="${value}" ${common}
-        class="input-prompt w-full px-4 text-sm ${mono ? "font-mono" : ""} text-obsidian placeholder:text-smoke bg-paper" />`;
+    ? `<textarea class="cd-textarea dt-textarea--sm ${mono ? "dt-mono" : ""}" rows="${rows}" ${common}>${value}</textarea>`
+    : `<input class="cd-input ${mono ? "dt-mono" : ""}" type="text" value="${value}" ${common} />`;
   return `
-    <div class="space-y-2">
-      <label class="text-sm font-medium text-obsidian">${label}</label>
+    <div class="cd-field">
+      <label class="cd-field__label" for="${id}">${label}</label>
       ${input}
-      <p class="text-xs text-graphite leading-relaxed">${help}</p>
+      <p class="cd-field__hint">${help}</p>
     </div>`;
 }
 
 function renderSettingsGroup(title, description, fields) {
   return `
-    <div class="card-editorial p-6 sm:p-8 space-y-5">
-      <div>
-        <h2 class="text-[22px] font-medium text-obsidian tracking-[-0.22px]">${title}</h2>
-        <p class="text-graphite text-sm mt-1 leading-relaxed">${description}</p>
+    <section class="cd-card">
+      <div class="cd-card__head">
+        <div>
+          <h2 class="cd-card__title">${title}</h2>
+          <p class="cd-card__sub">${description}</p>
+        </div>
       </div>
-      ${fields}
-    </div>`;
+      <div class="cd-form">${fields}</div>
+    </section>`;
 }
 
 function renderSettingsTab() {
   const st = state.settings;
-  const header = `
-    <section class="pt-12 pb-2 space-y-3">
-      <div class="text-xs uppercase tracking-wider font-medium text-graphite">Central de configurações</div>
-      <h1 class="text-[34px] sm:text-[44px] font-medium text-obsidian tracking-[-1.44px] leading-[1.12]">Configurações</h1>
-      <p class="text-graphite text-[17px] leading-[1.65] max-w-2xl">
-        Ajustes específicos dos seus projetos. Ficam em <code>${escapeHtml(st.file || "critical.config.json")}</code>, que não vai para o git, e valem a partir da próxima geração.
-        ${st.loaded && !st.exists ? "<br><span class=\"text-sm\">Nenhum arquivo salvo ainda: os valores abaixo são os padrões.</span>" : ""}
-      </p>
-    </section>`;
+  const head = renderPageHead({
+    title: "Configurações",
+    meta: [
+      `${icon("settings")}<span class="dt-mono">${escapeHtml(st.file || "critical.config.json")}</span>`,
+      "Fora do git",
+      "Vale a partir da próxima geração",
+    ],
+  });
 
   if (!st.form) {
-    return `${header}
-      <div class="card-editorial p-6 sm:p-8 text-sm text-graphite">
-        ${st.error ? escapeHtml(st.error) : '<i class="fas fa-spinner fa-spin text-xs"></i> Carregando...'}
-      </div>`;
+    return `${head}
+      ${
+        st.error
+          ? renderAlert({ title: "Configurações indisponíveis", text: escapeHtml(st.error) })
+          : `<section class="cd-card" aria-busy="true" aria-label="Carregando"><span class="cd-skel" style="height:14px;width:30%"></span><span class="cd-skel" style="height:48px"></span><span class="cd-skel" style="height:48px"></span></section>`
+      }`;
   }
 
   const channelOptions = BROWSER_CHANNELS.map(
@@ -1177,935 +1755,263 @@ function renderSettingsTab() {
   ).join("");
 
   return `
-    ${header}
-
-    ${renderSettingsGroup(
-      "Filtros do CSS crítico",
-      "O que nunca deve entrar no bloco gerado.",
-      [
-        renderSettingsField({
-          field: "ignoredStylesheets",
-          label: "Folhas de estilo ignoradas",
-          help: "Um trecho de URL por linha. Toda folha cuja URL contém o trecho fica fora do CSS crítico (bibliotecas de ícones, print, widgets de terceiros).",
-          rows: 5,
-          placeholder: "print.css\nicon-library.css",
-        }),
-        renderSettingsField({
-          field: "ignoredSelectorPatterns",
-          label: "Padrões de seletores ignorados (RegExp)",
-          help: "Uma expressão regular por linha, sem diferenciar maiúsculas. Todo seletor do resultado que casar é removido.",
-          rows: 4,
-          placeholder: "^\\.social-feed\n#chat-widget",
-        }),
-        renderSettingsField({
-          field: "defaultExcludedSelectors",
-          label: "Seletores excluídos por padrão",
-          help: "Um seletor por linha. Pré-preenchem o campo de exclusões na aba Gerar: os elementos saem do snapshot e as regras deles saem do resultado.",
-          rows: 4,
-          placeholder: ".modal\n#cookie-banner",
-        }),
-      ].join(""),
-    )}
-
-    ${renderSettingsGroup(
-      "Acesso às páginas",
-      "Como o navegador visita os sites.",
-      [
-        renderSettingsField({
-          field: "acceptLanguage",
-          label: "Accept-Language",
-          help: "Enviado em todas as visitas. Use o idioma do mercado do site para receber o conteúdo certo. Vazio usa o padrão do navegador.",
-          placeholder: "pt-BR,pt;q=0.9,en;q=0.8",
-        }),
-        renderSettingsField({
-          field: "proxies",
-          label: "Proxies por domínio",
-          help: "Uma linha por domínio: <code>hostname = http://usuario:senha@host:porta</code>. Usados quando o acesso direto é bloqueado. Senhas aparecem mascaradas; mantenha <code>********</code> para não alterar.",
-          rows: 3,
-          placeholder: "www.example.com = http://user:pass@proxy-host:8080",
-        }),
-        renderSettingsField({
-          field: "urlPlaceholder",
-          label: "URL de exemplo",
-          help: "Texto de exemplo dos campos de URL.",
-          placeholder: "https://www.example.com/",
-        }),
-      ].join(""),
-    )}
-
-    ${renderSettingsGroup(
-      "Navegador",
-      "Mudanças aqui reabrem o navegador na próxima captura.",
-      `
-        <div class="space-y-2">
-          <label class="text-sm font-medium text-obsidian">Navegador das capturas</label>
-          <select onchange="updateSettingsField('browserChannel', this.value)"
-            class="w-full sm:w-auto px-4 py-2.5 text-sm rounded-full border border-hairline bg-paper text-obsidian">
-            ${channelOptions}
-          </select>
-          <p class="text-xs text-graphite leading-relaxed">O padrão é o mesmo navegador que o critical usa para renderizar, então só um download é necessário.</p>
-        </div>
-        ${renderSettingsField({
-          field: "browserLaunchArgs",
-          label: "Flags extras do Chromium",
-          help: "Uma flag por linha, ex.: <code>--lang=pt-BR</code>.",
-          rows: 3,
-        })}
-        ${renderSettingsField({
-          field: "hooksFile",
-          label: "Arquivo de hooks do navegador",
-          help: "Módulo ES opcional, relativo à raiz do projeto, para customizar contexto e páginas (ver README). Arquivo ausente = sem hooks. A pasta <code>local/</code> é ignorada pelo git.",
-          placeholder: "local/browser-hooks.js",
-        })}
-      `,
-    )}
-
-    <div class="flex flex-wrap items-center gap-3">
-      <button onclick="saveSettings()" ${st.isSaving ? "disabled" : ""} class="btn-filled text-sm !py-3 !px-6">
-        ${st.isSaving ? '<i class="fas fa-spinner fa-spin text-xs"></i> Salvando...' : "Salvar configurações"}
-      </button>
-      <button onclick="resetSettingsForm()" class="btn-outline text-sm !py-3 !px-6">Restaurar padrões</button>
-      ${st.message ? `<span class="text-xs text-emerald-700">${escapeHtml(st.message)}</span>` : ""}
-    </div>
+    ${head}
     ${
-      st.error
-        ? `<div class="p-4 border border-rose-200 bg-rose-50/50 rounded-[6px] text-xs text-rose-800 flex items-start gap-2">
-            <i class="fas fa-circle-exclamation mt-0.5"></i><span>${escapeHtml(st.error)}</span></div>`
+      st.loaded && !st.exists
+        ? renderAlert({
+            tone: "info",
+            title: "Nenhum arquivo salvo ainda",
+            text: "Os valores abaixo são os padrões. Salve para criar o arquivo.",
+          })
         : ""
     }
-  `;
-}
 
-// -------------------------------------------------------------
-// Component Renderers (OpenAI Style Guide)
-// -------------------------------------------------------------
+    <div class="cd-grid cd-grid--2 dt-settings">
+      ${renderSettingsGroup(
+        "Filtros do CSS crítico",
+        "O que nunca deve entrar no bloco gerado.",
+        [
+          renderSettingsField({
+            field: "ignoredStylesheets",
+            label: "Folhas de estilo ignoradas",
+            help: "Um trecho de URL por linha. Folhas cuja URL contém o trecho ficam fora (ícones, print, widgets de terceiros).",
+            rows: 5,
+            placeholder: "print.css\nicon-library.css",
+          }),
+          renderSettingsField({
+            field: "ignoredSelectorPatterns",
+            label: "Padrões de seletores ignorados (RegExp)",
+            help: "Uma expressão regular por linha, sem diferenciar maiúsculas. Todo seletor do resultado que casar sai.",
+            rows: 4,
+            placeholder: "^\\.social-feed\n#chat-widget",
+          }),
+          renderSettingsField({
+            field: "defaultExcludedSelectors",
+            label: "Seletores excluídos por padrão",
+            help: "Um por linha. Pré-preenchem as Opções do CSS crítico: os elementos saem do snapshot e as regras deles do resultado.",
+            rows: 4,
+            placeholder: ".modal\n#cookie-banner",
+          }),
+        ].join(""),
+      )}
 
-function renderTopNav() {
-  return `
-    <header class="sticky top-0 z-40 bg-paper/90 backdrop-blur-md border-b border-hairline">
-      <div class="max-w-[1200px] mx-auto px-6 h-16 flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <span class="text-sm font-medium tracking-tight text-obsidian">Critical CSS</span>
-          <span class="text-[11px] font-medium tracking-normal text-graphite px-2 py-0.5 rounded-full border border-hairline bg-ash/50">
-            Drupal 1st Fold
-          </span>
-        </div>
+      <div class="dt-stack">
+        ${renderSettingsGroup(
+          "Acesso às páginas",
+          "Como o navegador visita os sites.",
+          [
+            renderSettingsField({
+              field: "acceptLanguage",
+              label: "Accept-Language",
+              help: "Enviado em todas as visitas. Use o idioma do mercado do site. Vazio usa o padrão do navegador.",
+              placeholder: "pt-BR,pt;q=0.9,en;q=0.8",
+            }),
+            renderSettingsField({
+              field: "proxies",
+              label: "Proxies por domínio",
+              help: "Uma linha por domínio: <code>hostname = http://usuario:senha@host:porta</code>. Usados quando o acesso direto é bloqueado. Senhas aparecem mascaradas; mantenha <code>********</code> para não alterar.",
+              rows: 3,
+              placeholder: "www.example.com = http://user:pass@proxy-host:8080",
+            }),
+            renderSettingsField({
+              field: "urlPlaceholder",
+              label: "URL de exemplo",
+              help: "Texto de exemplo dos campos de URL.",
+              placeholder: "https://www.example.com/",
+            }),
+          ].join(""),
+        )}
 
-        <nav class="flex items-center gap-2 sm:gap-4">
-          <div class="inline-flex p-1 bg-ash rounded-full border border-hairline">
-            ${[
-              ["generate", "Gerar"],
-              ["validate", "Validação Visual"],
-              ["settings", "Configurações"],
-            ]
-              .map(
-                ([tab, label]) => `
-              <button
-                type="button"
-                onclick="setTab('${tab}')"
-                class="px-3.5 py-1 rounded-full text-xs font-medium transition-all ${
-                  state.tab === tab
-                    ? "bg-paper text-obsidian shadow-sm border border-hairline"
-                    : "text-graphite hover:text-obsidian"
-                }"
-              >${label}${
-                  tab === "validate" && state.validation.isRunning
-                    ? ' <i class="fas fa-spinner fa-spin text-[10px] ml-1"></i>'
-                    : ""
-                }</button>`,
-              )
-              .join("")}
-          </div>
-          <a href="#capture-section" onclick="setTab('generate')" class="btn-ghost text-xs hidden md:inline-flex text-graphite hover:text-obsidian">Captura Manual</a>
-          
-          <button
-            onclick="handleBatchGenerate()"
-            ${state.isLoading ? "disabled" : ""}
-            class="btn-filled text-xs !py-1.5 !px-4"
-          >
-            ${state.isLoading ? '<i class="fas fa-spinner fa-spin text-xs"></i> Gerando...' : "Gerar CSS"}
-          </button>
-        </nav>
-      </div>
-    </header>
-  `;
-}
-
-function renderHero() {
-  const hasUrls = state.urls.some((u) => u.trim() !== "");
-
-  return `
-    <section class="pt-12 pb-8 sm:pt-16 sm:pb-12 text-left space-y-5">
-      <div class="space-y-3">
-        <div class="text-xs uppercase tracking-wider font-medium text-graphite">Research &amp; Performance Lab</div>
-        <h1 class="text-[34px] sm:text-[44px] md:text-[48px] font-medium text-obsidian tracking-[-1.44px] leading-[1.12]">
-          Critical CSS Generator
-        </h1>
-        <p class="text-graphite text-[17px] leading-[1.65] tracking-[-0.18px] max-w-2xl font-normal">
-          Extração padronizada de CSS da primeira dobra para blocos Drupal. Segregação limpa entre Mobile (&le;991.98px) e Desktop (&ge;992px), com isolamento estrito para respeitar o orçamento TCP de 14.6KB gzip.
-        </p>
-      </div>
-
-      <!-- Quick action chip row (Bases prontas) -->
-      <div class="flex flex-wrap items-center gap-2 pt-1">
-        <button
-          onclick="addUrl()"
-          class="btn-outline text-xs !py-1.5 !px-3.5"
-        >
-          + Adicionar URL
-        </button>
-        <button
-          onclick="toggleBatchPaste()"
-          class="btn-outline text-xs !py-1.5 !px-3.5"
-        >
-          <i class="fas fa-list-ul text-xs text-graphite mr-1"></i>
-          <span>${state.showBatchPaste ? "Fechar Colar em Lote" : "Colar em Lote"}</span>
-        </button>
-        ${
-          hasUrls || state.urls.length > 1
-            ? `
-          <button
-            onclick="clearUrls()"
-            class="btn-ghost text-xs text-graphite hover:text-obsidian !py-1.5 !px-3"
-          >
-            Limpar lista
-          </button>
-        `
-            : ""
-        }
-      </div>
-    </section>
-  `;
-}
-
-function renderUrlsSection() {
-  const validCount = state.urls.filter((u) => u.trim() !== "").length;
-
-  return `
-    <div class="space-y-4">
-      <div class="flex items-center justify-between pb-1 flex-wrap gap-2">
-        <div>
-          <label class="text-sm font-medium text-obsidian">URLs de Destino</label>
-          <p class="text-xs text-graphite mt-0.5">Páginas que terão o CSS crítico extraído para primeira dobra</p>
-        </div>
-        <div class="flex items-center gap-2">
-          <button
-            onclick="toggleBatchPaste()"
-            class="btn-outline text-xs !py-1.5 !px-3"
-          >
-            <i class="fas fa-list-ul text-xs text-graphite mr-1"></i>
-            <span>${state.showBatchPaste ? "Modo Individual" : "Colar em Lote"}</span>
-          </button>
-          <button
-            onclick="addUrl()"
-            class="btn-outline text-xs !py-1.5 !px-3"
-          >
-            + Adicionar URL
-          </button>
-        </div>
-      </div>
-
-      ${
-        state.showBatchPaste
-          ? `
-        <div class="p-4 border border-hairline rounded-[6px] bg-ash/30 space-y-3">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-medium text-obsidian">Cole uma lista de URLs (uma por linha):</span>
-            <span class="text-[11px] text-graphite">Linhas vazias serão ignoradas</span>
-          </div>
-          <textarea
-            id="batch-paste-textarea"
-            rows="6"
-            class="w-full font-mono text-xs p-3 bg-paper text-obsidian rounded-[6px] border border-hairline focus:outline-none focus:border-obsidian selection:bg-ash resize-y"
-            placeholder="https://example.com/pagina-1&#10;https://example.com/pagina-2&#10;https://example.com/pagina-3"
-          ></textarea>
-          <div class="flex items-center justify-end gap-2">
-            <button
-              onclick="toggleBatchPaste()"
-              class="btn-ghost text-xs !py-1.5 !px-3"
-            >
-              Cancelar
-            </button>
-            <button
-              onclick="applyBatchUrls(document.getElementById('batch-paste-textarea').value)"
-              class="btn-filled text-xs !py-1.5 !px-4"
-            >
-              Aplicar URLs
-            </button>
-          </div>
-        </div>
-      `
-          : `
-        <div class="space-y-2.5">
-          ${state.urls
-            .map(
-              (url, index) => `
-            <div class="relative flex items-center group">
-              <span class="absolute left-4 font-mono text-xs text-smoke select-none pointer-events-none">
-                ${(index + 1).toString().padStart(2, "0")}
-              </span>
-              <input
-                type="url"
-                placeholder="https://example.com/pagina"
-                value="${url}"
-                oninput="updateUrl(${index}, this.value)"
-                onkeydown="if(event.key === 'Enter'){ event.preventDefault(); addUrl(); }"
-                onpaste="handlePasteUrls(event, ${index})"
-                class="url-input input-prompt w-full pl-12 pr-12 text-sm text-obsidian placeholder:text-smoke bg-paper hover:border-black/30 transition-colors"
-              />
-              ${
-                state.urls.length > 1
-                  ? `
-                <button
-                  onclick="removeUrl(${index})"
-                  class="absolute right-3 p-1.5 text-smoke hover:text-obsidian rounded-full hover:bg-ash transition-colors"
-                  title="Remover URL"
-                >
-                  <i class="fas fa-times text-xs"></i>
-                </button>
-              `
-                  : ""
-              }
+        ${renderSettingsGroup(
+          "Navegador",
+          "Mudanças aqui reabrem o navegador na próxima captura.",
+          `
+            <div class="cd-field">
+              <label class="cd-field__label" for="set-browserChannel">Navegador das capturas</label>
+              <select class="cd-select" id="set-browserChannel" data-bind="setting" data-field="browserChannel">${channelOptions}</select>
+              <p class="cd-field__hint">O padrão é o mesmo navegador que o critical usa para renderizar: um download só.</p>
             </div>
+            ${renderSettingsField({
+              field: "browserLaunchArgs",
+              label: "Flags extras do Chromium",
+              help: "Uma flag por linha, ex.: <code>--lang=pt-BR</code>.",
+              rows: 3,
+            })}
+            ${renderSettingsField({
+              field: "hooksFile",
+              label: "Arquivo de hooks do navegador",
+              help: "Módulo ES opcional, relativo à raiz do projeto (ver README). Arquivo ausente = sem hooks. A pasta <code>local/</code> fica fora do git.",
+              placeholder: "local/browser-hooks.js",
+            })}
           `,
-            )
-            .join("")}
-        </div>
-      `
-      }
-
-      <div class="flex items-center justify-between pt-1 text-xs text-graphite">
-        <span id="valid-urls-count">${validCount} URL${validCount === 1 ? "" : "s"} válida${validCount === 1 ? "" : "s"} para processamento</span>
-        ${
-          !state.showBatchPaste
-            ? `
-          <button
-            onclick="addUrl()"
-            class="text-obsidian font-medium hover:underline cursor-pointer"
-          >
-            + Adicionar mais uma URL
-          </button>
-        `
-            : ""
-        }
+        )}
       </div>
     </div>
-  `;
+
+    ${st.error ? renderAlert({ title: "Não foi possível salvar", text: escapeHtml(st.error) }) : ""}
+
+    <div class="dt-actions dt-actions--bar">
+      <button class="cd-btn cd-btn--primary" type="button" data-action="saveSettings" ${st.isSaving ? "disabled" : ""}>
+        ${icon(st.isSaving ? "clock" : "check")}${st.isSaving ? "Salvando…" : "Salvar configurações"}
+      </button>
+      <button class="cd-btn cd-btn--outline" type="button" data-action="resetSettingsForm">${icon("refresh")}Restaurar padrões</button>
+      ${st.message ? `<span role="status">${renderStatus("good", escapeHtml(st.message))}</span>` : ""}
+    </div>`;
 }
 
-function renderConfigurationCard() {
-  const validUrls = state.urls.filter((url) => url.trim() !== "");
+// ---------- Página ----------
 
-  return `
-    <div id="config-section" class="card-editorial p-6 sm:p-8 space-y-8">
-      <div>
-        <h2 class="text-[22px] font-medium text-obsidian tracking-[-0.22px]">Configuração do Motor</h2>
-        <p class="text-graphite text-sm mt-1">Defina as regras de extração e otimização para o bloco Drupal</p>
-      </div>
+const PAGE_TITLES = {
+  generate: "CSS crítico",
+  validate: "Validação visual",
+  captures: "Capturas manuais",
+  settings: "Configurações",
+};
 
-      ${renderUrlsSection()}
-
-      <!-- CSS Separation Mode -->
-      <div class="space-y-3 pt-4 border-t border-hairline">
-        <label class="text-sm font-medium text-obsidian">Modo de Separação de CSS</label>
-        
-        <div class="inline-flex p-1 bg-ash rounded-full border border-hairline">
-          <button
-            type="button"
-            onclick="state.combineDimensions = false; render();"
-            class="px-4 py-1.5 rounded-full text-xs font-medium transition-all ${
-              !state.combineDimensions
-                ? "bg-paper text-obsidian shadow-sm border border-hairline"
-                : "text-graphite hover:text-obsidian"
-            }"
-          >
-            Separar Mobile e Desktop (Recomendado Drupal)
-          </button>
-          <button
-            type="button"
-            onclick="state.combineDimensions = true; render();"
-            class="px-4 py-1.5 rounded-full text-xs font-medium transition-all ${
-              state.combineDimensions
-                ? "bg-paper text-obsidian shadow-sm border border-hairline"
-                : "text-graphite hover:text-obsidian"
-            }"
-          >
-            Combinar em arquivo único
-          </button>
-        </div>
-      </div>
-
-      <!-- Viewports preset chips -->
-      <div class="space-y-3 pt-4 border-t border-hairline">
-        <div class="flex items-center justify-between">
-          <label class="text-sm font-medium text-obsidian">Viewports de Primeira Dobra</label>
-          <span class="text-xs text-graphite">Padronizado · 2 resoluções</span>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          ${Object.values(presetConfigs)
-            .map(
-              (config) => `
-            <div class="p-3.5 border border-hairline rounded-[6px] bg-paper flex items-center justify-between">
-              <div class="flex items-center gap-3">
-                <i class="fas ${
-                  config.device === "mobile"
-                    ? "fa-mobile-screen text-obsidian"
-                    : "fa-desktop text-obsidian"
-                } text-sm"></i>
-                <div>
-                  <div class="text-sm font-medium text-obsidian">${config.name}</div>
-                  <div class="text-xs text-graphite">${config.width} &times; ${config.height}px</div>
-                </div>
-              </div>
-              <span class="text-[11px] font-mono text-graphite px-2 py-0.5 rounded-full bg-ash border border-hairline">
-                ${config.device === "mobile" ? "&le;991.98px" : "&ge;992px"}
-              </span>
-            </div>
-          `,
-            )
-            .join("")}
-        </div>
-        <p class="text-xs text-graphite">
-          Configuração fixa para manter o CSS cirúrgico e evitar inchaço do pacote com viewports intermediários.
-        </p>
-      </div>
-
-      <!-- Performance & TCP Budget Controls -->
-      <div class="space-y-4 pt-4 border-t border-hairline">
-        <label class="text-sm font-medium text-obsidian flex items-center gap-2">
-          <span>Otimizações Avançadas de Performance</span>
-        </label>
-        
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <label class="flex items-start p-4 border border-hairline rounded-[6px] bg-paper hover:bg-ash/40 cursor-pointer transition">
-            <input
-              type="checkbox"
-              ${state.aggressivePruning ? "checked" : ""}
-              onchange="state.aggressivePruning = this.checked; render();"
-              class="mt-0.5 mr-3 h-4 w-4 rounded accent-black cursor-pointer"
-            />
-            <div class="space-y-1">
-              <div class="text-sm font-medium text-obsidian">Poda Agressiva de Regras</div>
-              <div class="text-xs text-graphite leading-relaxed">
-                Remove pseudo-classes (:hover, :active), regras @media print e variáveis CSS :root não referenciadas na primeira dobra. Reduz em até 60% o peso final.
-              </div>
-            </div>
-          </label>
-
-          <label class="flex items-start p-4 border border-hairline rounded-[6px] bg-paper hover:bg-ash/40 cursor-pointer transition">
-            <input
-              type="checkbox"
-              ${state.isolateFirstFold ? "checked" : ""}
-              onchange="state.isolateFirstFold = this.checked; render();"
-              class="mt-0.5 mr-3 h-4 w-4 rounded accent-black cursor-pointer"
-            />
-            <div class="space-y-1">
-              <div class="text-sm font-medium text-obsidian">Isolar Estritamente a 1ª Dobra</div>
-              <div class="text-xs text-graphite leading-relaxed">
-                Desativa o scroll prévio pelo navegador sem cabeça, impedindo que carrosséis inferiores, modais e scripts lazy injetem regras no CSS crítico.
-              </div>
-            </div>
-          </label>
-
-          <label class="flex items-start p-4 border border-hairline rounded-[6px] bg-paper hover:bg-ash/40 cursor-pointer transition">
-            <input
-              type="checkbox"
-              ${state.ignoreHeadInlineStyles ? "checked" : ""}
-              onchange="state.ignoreHeadInlineStyles = this.checked; render();"
-              class="mt-0.5 mr-3 h-4 w-4 rounded accent-black cursor-pointer"
-            />
-            <div class="space-y-1">
-              <div class="text-sm font-medium text-obsidian">Ignorar &lt;style&gt; do &lt;head&gt;</div>
-              <div class="text-xs text-graphite leading-relaxed">
-                Monta o CSS crítico só a partir das folhas externas (e de &lt;style&gt; no &lt;body&gt;), descartando as tags &lt;style&gt; inline do &lt;head&gt; — ex.: um CSS crítico antigo já aplicado. Desative em sites que injetam CSS via JS (CSS-in-JS) no &lt;head&gt;.
-              </div>
-            </div>
-          </label>
-        </div>
-
-        <!-- TCP 14.6KB Guidance note -->
-        <div class="p-4 bg-ash/60 border border-hairline rounded-[6px] text-xs text-graphite flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-2.5">
-            <span class="w-2 h-2 rounded-full bg-obsidian shrink-0"></span>
-            <span>
-              <strong class="text-obsidian font-medium">Janela Inicial TCP (initcwnd):</strong> 
-              Teto estrito de 14.6KB gzip por viewport. Meta ideal &le; 10KB para ser entregue com o HTML inicial no primeiro RTT.
-            </span>
-          </div>
-          <span class="font-mono text-[11px] px-2.5 py-0.5 rounded-full bg-paper border border-hairline text-obsidian font-medium">
-            Teto: 14.6KB Gzip
-          </span>
-        </div>
-      </div>
-
-      <!-- Processing indicator / progress bar -->
-      ${
-        state.batchProgress
-          ? `
-        <div class="space-y-2 pt-2">
-          <div class="flex items-center justify-between text-xs text-graphite">
-            <span class="font-medium text-obsidian">Processando URLs com navegador automatizado...</span>
-            <span id="batch-progress-label" class="font-mono">${state.batchProgress.completed} / ${state.batchProgress.total}</span>
-          </div>
-          <div class="w-full bg-ash rounded-full h-1.5 overflow-hidden">
-            <div
-              id="batch-progress-bar"
-              class="bg-obsidian h-full transition-all duration-300 rounded-full" 
-              style="width: ${
-                (state.batchProgress.completed / state.batchProgress.total) *
-                100
-              }%"
-            ></div>
-          </div>
-        </div>
-      `
-          : ""
-      }
-
-      <!-- Primary Action CTA: Sole filled button in the page -->
-      <div class="pt-2">
-        <button
-          onclick="handleBatchGenerate()"
-          ${state.isLoading || validUrls.length === 0 ? "disabled" : ""}
-          class="btn-filled w-full !py-3.5 text-sm"
-        >
-          ${
-            state.isLoading
-              ? `
-            <i class="fas fa-spinner fa-spin text-xs"></i>
-            <span>Processando ${validUrls.length} URL${validUrls.length === 1 ? "" : "s"}...</span>
-          `
-              : `
-            <span>Gerar CSS Crítico para ${validUrls.length} URL${validUrls.length === 1 ? "" : "s"}</span>
-            <i class="fas fa-arrow-right text-xs"></i>
-          `
-          }
-        </button>
-      </div>
-
-      ${
-        state.error
-          ? `
-        <div class="p-4 border border-rose-200 bg-rose-50/50 rounded-[6px] text-xs text-rose-800 flex items-start gap-2">
-          <i class="fas fa-circle-exclamation mt-0.5"></i>
-          <span>${escapeHtml(state.error)}</span>
-        </div>
-      `
-          : ""
-      }
-    </div>
-  `;
-}
-
-function renderResults() {
-  if (state.results.length === 0) return "";
-
-  const successfulUrls = state.results.filter((r) => r.success).length;
-
-  return `
-    <div id="results-section" class="card-editorial p-6 sm:p-8 space-y-6">
-      <div class="flex items-center justify-between flex-wrap gap-4 pb-2 border-b border-hairline">
-        <div>
-          <h2 class="text-[24px] font-semibold text-obsidian tracking-[0.31px]">CSS Crítico para Bloco Drupal</h2>
-          <p class="text-graphite text-xs mt-1">
-            ${successfulUrls} de ${state.results.length} URLs processadas com sucesso · Pronto para produção
-          </p>
-        </div>
-
-        <div class="flex items-center gap-2 flex-wrap">
-          ${
-            state.results.some((r) => !r.success) && state.lastJobId
-              ? `
-            <button
-              onclick="handleRetryFailed()"
-              ${state.isLoading ? "disabled" : ""}
-              class="btn-outline text-xs !py-1.5 !px-3"
-            >
-              <i class="fas fa-redo text-xs"></i> Reprocessar falhas
-            </button>
-          `
-              : ""
-          }
-          <button
-            onclick="exportBatchResults()"
-            class="btn-outline text-xs !py-1.5 !px-3"
-          >
-            Exportar JSON
-          </button>
-          <button
-            onclick="handleDownloadAll()"
-            ${successfulUrls === 0 ? "disabled" : ""}
-            class="btn-outline text-xs !py-1.5 !px-3 font-medium !bg-ash/70 hover:!bg-ash"
-          >
-            <i class="fas fa-download text-xs"></i> Baixar Todos (.html)
-          </button>
-        </div>
-      </div>
-
-      <!-- Results list -->
-      <div class="space-y-5">
-        ${state.results
-          .map((urlResult, urlIndex) => {
-            const mobileConfig = urlResult.configs?.find(
-              (c) =>
-                c.success &&
-                (c.config?.device === "mobile" ||
-                  (c.config?.width && c.config.width < 768)),
-            );
-            const desktopConfig = urlResult.configs?.find(
-              (c) =>
-                c.success &&
-                (c.config?.device === "desktop" ||
-                  (c.config?.width && c.config.width >= 768)),
-            );
-
-            return `
-          <div class="border border-hairline rounded-[6px] overflow-hidden bg-paper">
-            <!-- URL Header -->
-            <div class="p-4 bg-ash/30 border-b border-hairline flex items-center justify-between flex-wrap gap-3">
-              <div class="flex items-center gap-3 min-w-0">
-                <span class="w-2.5 h-2.5 rounded-full shrink-0 ${
-                  urlResult.success
-                    ? "bg-emerald-500"
-                    : urlResult.blocked
-                      ? "bg-amber-500"
-                      : "bg-rose-500"
-                }"></span>
-                <div class="min-w-0">
-                  <div class="font-medium text-sm text-obsidian truncate">
-                    ${new URL(urlResult.url).hostname}
-                  </div>
-                  <div class="text-xs text-graphite truncate font-mono mt-0.5" title="${urlResult.url}">
-                    ${urlResult.url} ${
-                      urlResult.processingTime
-                        ? `· ${formatTime(urlResult.processingTime)}`
-                        : ""
-                    }${
-                      urlResult.strategy === "manual-capture"
-                        ? ' · <span class="text-amber-700">via captura manual</span>'
-                        : ""
-                    }
-                  </div>
-                </div>
-              </div>
-
-              <!-- Viewport budget badges -->
-              <div class="flex items-center gap-2 flex-wrap">
-                ${(urlResult.pageFixes || [])
-                  .map(
-                    (fix) => `
-                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${
-                    fix.applied
-                      ? "bg-paper border-hairline text-obsidian"
-                      : "bg-amber-50 border-amber-200 text-amber-800"
-                  }" title="${fix.label}">
-                    <i class="fas fa-${fix.applied ? "bandage" : "triangle-exclamation"} text-xs"></i>
-                    ${fix.id}
-                  </span>`,
-                  )
-                  .join("")}
-                ${
-                  mobileConfig
-                    ? `
-                  <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-paper border border-hairline text-xs">
-                    <i class="fas fa-mobile-screen text-xs text-graphite"></i>
-                    <span class="text-graphite">Mobile:</span>
-                    <strong class="text-obsidian font-medium font-mono">${formatFileSize(
-                      mobileConfig.gzipSize,
-                    )}</strong>
-                    ${
-                      mobileConfig.budget
-                        ? renderBudgetBadge(mobileConfig.budget)
-                        : ""
-                    }
-                  </div>
-                `
-                    : ""
-                }
-                ${
-                  desktopConfig
-                    ? `
-                  <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-paper border border-hairline text-xs">
-                    <i class="fas fa-desktop text-xs text-graphite"></i>
-                    <span class="text-graphite">Desktop:</span>
-                    <strong class="text-obsidian font-medium font-mono">${formatFileSize(
-                      desktopConfig.gzipSize,
-                    )}</strong>
-                    ${
-                      desktopConfig.budget
-                        ? renderBudgetBadge(desktopConfig.budget)
-                        : ""
-                    }
-                  </div>
-                `
-                    : ""
-                }
-                <span class="px-2.5 py-1 text-xs font-medium rounded-full border border-hairline ${
-                  urlResult.success
-                    ? "bg-paper text-obsidian"
-                    : "bg-rose-50 text-rose-800 border-rose-200"
-                }">
-                  ${
-                    urlResult.success
-                      ? "Sucesso"
-                      : urlResult.blocked
-                        ? "Bloqueado"
-                        : "Falhou"
-                  }
-                </span>
-              </div>
-            </div>
-
-            ${
-              urlResult.error
-                ? `
-              <div class="p-4 bg-rose-50/50 border-t border-rose-200 text-xs text-rose-800">
-                <strong>Erro:</strong> ${escapeHtml(urlResult.error)}
-              </div>
-            `
-                : ""
-            }
-
-            ${
-              urlResult.success
-                ? `
-              <div class="p-4 space-y-3">
-                <!-- Drupal Block HTML Snippet Container -->
-                <div class="border border-hairline rounded-[6px] overflow-hidden bg-[#0d0d0f] text-[#f4f4f5]">
-                  <div class="px-4 py-2.5 bg-[#17171a] border-b border-white/10 flex items-center justify-between flex-wrap gap-2">
-                    <div class="flex items-center gap-2">
-                      <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                      <span class="font-medium text-xs text-white">Código HTML para Bloco Drupal (&lt;style media&gt;)</span>
-                    </div>
-                    <div class="flex items-center gap-2">
-                      <button
-                        class="copy-html-block-btn px-3 py-1 text-xs rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/20 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
-                        data-url-index="${urlIndex}"
-                        title="Copiar snippet completo para o Drupal"
-                      >
-                        <i class="fas fa-copy text-xs"></i>
-                        <span>Copiar Bloco</span>
-                      </button>
-                      <button
-                        class="download-html-block-btn px-3 py-1 text-xs rounded-full bg-transparent hover:bg-white/10 text-white/80 border border-white/10 transition-all flex items-center gap-1.5 cursor-pointer"
-                        data-url-index="${urlIndex}"
-                        title="Baixar arquivo .html com o bloco"
-                      >
-                        <i class="fas fa-download text-xs"></i>
-                        <span>Baixar .html</span>
-                      </button>
-                      <button
-                        class="validate-block-btn px-3 py-1 text-xs rounded-full bg-transparent hover:bg-white/10 text-white/80 border border-white/10 transition-all flex items-center gap-1.5 cursor-pointer"
-                        data-url-index="${urlIndex}"
-                        title="Conferir se o bloco quebra algo visualmente"
-                      >
-                        <i class="fas fa-eye text-xs"></i>
-                        <span>Validar visual</span>
-                      </button>
-                    </div>
-                  </div>
-                  <div class="p-3">
-                    <textarea
-                      readonly
-                      rows="10"
-                      class="w-full font-mono text-xs p-3 bg-transparent text-[#e4e4e7] border-0 focus:outline-none selection:bg-white/20 resize-y leading-relaxed"
-                      spellcheck="false"
-                    >${escapeHtml(buildHtmlMediaBlock(urlResult))}</textarea>
-                  </div>
-                  <div class="px-4 py-2 bg-[#121214] border-t border-white/5 flex items-center justify-between text-[11px] text-[#a1a1aa] flex-wrap gap-2">
-                    <span>Separação Mobile (&le;991.98px) e Desktop (&ge;992px) via <code>&lt;style media&gt;</code>. Render instantâneo sem FOUC.</span>
-                    <span class="font-mono text-white/70">Target: &le; 14.6KB gzip</span>
-                  </div>
-                </div>
-              </div>
-            `
-                : ""
-            }
-          </div>
-        `;
-          })
-          .join("")}
-      </div>
-
-      <!-- Drupal Deployment Guide Card -->
-      <div class="p-5 border border-hairline rounded-[6px] bg-ash/40 space-y-2">
-        <div class="text-xs font-semibold text-obsidian uppercase tracking-wider">Como aplicar no Drupal</div>
-        <ol class="list-decimal list-inside space-y-1 text-xs text-graphite leading-relaxed">
-          <li>Crie ou edite um bloco personalizado no Drupal (ex: <em>Bloco de CSS Crítico</em>).</li>
-          <li>Configure o Formato de Texto como <strong class="text-obsidian font-medium">Full HTML</strong> (para habilitar tags <code>&lt;style&gt;</code>).</li>
-          <li>Cole o código copiado acima no corpo do bloco e posicione na região de Topo (Header).</li>
-          <li>Ao carregar a folha completa de estilos assincronamente com <code>rel="preload"</code> e <code>onload</code>, este bloco evita Layout Shifts (CLS) e elimina bloqueio de renderização (FCP).</li>
-        </ol>
-      </div>
-    </div>
-  `;
-}
-
-function renderManualCaptureSection() {
-  const bookmarkletHref = buildBookmarklet();
-
-  return `
-    <div id="capture-section" class="card-editorial p-6 sm:p-8 space-y-5">
-      <div>
-        <h2 class="text-[22px] font-medium text-obsidian tracking-[-0.22px]">Captura Manual (Domínios com WAF / Anti-bot)</h2>
-        <p class="text-graphite text-sm mt-1 leading-relaxed">
-          Para páginas que barram o navegador automatizado (Akamai, Cloudflare, Datadome): arraste o botão abaixo para a barra de favoritos, abra a URL no seu navegador comum e clique nele. A captura é enviada direto para cá; se o site bloquear o envio, ela é baixada como arquivo <code>.json</code> para você importar aqui. Na próxima geração, se o acesso automático àquela URL for bloqueado, a captura é usada no lugar.
-        </p>
-        <p class="text-graphite text-xs mt-2 leading-relaxed">
-          Alternativa melhor quando existir: gere a partir de um ambiente sem WAF (homologação/staging). Os caminhos de imagens do próprio site saem relativos (<code>/themes/...</code>), então o bloco funciona em produção.
-        </p>
-      </div>
-
-      <div class="flex flex-wrap items-center gap-2">
-        <a
-          href="${bookmarkletHref}"
-          onclick="return false;"
-          class="btn-outline text-xs !py-2 !px-4 cursor-move inline-flex items-center gap-2"
-          title="Arraste para a barra de favoritos do navegador"
-        >
-          <i class="fas fa-bookmark text-xs text-graphite"></i>
-          <span>Capturar Página Crítica (arraste para os Favoritos)</span>
-        </a>
-        <label class="btn-outline text-xs !py-2 !px-4 cursor-pointer inline-flex items-center gap-2">
-          <i class="fas fa-file-import text-xs text-graphite"></i>
-          <span>Importar captura (.json)</span>
-          <input type="file" accept=".json,application/json" multiple class="hidden" onchange="handleImportCaptures(this)" />
-        </label>
-      </div>
-
-      ${
-        state.captures.length > 0
-          ? `
-        <div class="space-y-3 pt-3 border-t border-hairline">
-          <div class="text-xs font-medium text-obsidian uppercase tracking-wider">
-            Páginas Capturadas Manualmente (${state.captures.length})
-          </div>
-          <div class="space-y-2">
-            ${state.captures
-              .map(
-                (capture) => `
-              <div class="flex items-center justify-between p-3 border border-hairline rounded-[6px] bg-paper text-xs">
-                <span class="truncate flex-1 mr-3 font-mono text-obsidian" title="${capture.url}">${capture.url}</span>
-                <span class="text-graphite mr-3 whitespace-nowrap">${capture.capturedAt ? new Date(capture.capturedAt).toLocaleString("pt-BR") : ""}</span>
-                <span class="text-graphite font-mono mr-3 whitespace-nowrap">${formatFileSize(capture.size)}</span>
-                <button
-                  class="delete-capture-btn p-1.5 text-smoke hover:text-rose-600 rounded hover:bg-ash transition-colors"
-                  data-url="${capture.url}"
-                  title="Excluir captura"
-                >
-                  <i class="fas fa-trash text-xs"></i>
-                </button>
-              </div>
-            `,
-              )
-              .join("")}
-          </div>
-        </div>
-      `
-          : ""
-      }
-    </div>
-  `;
-}
-
-function renderFooter() {
-  return `
-    <footer class="mt-16 border-t border-hairline py-12 text-center text-xs text-graphite">
-      <div class="max-w-[1200px] mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div>
-          <span>Critical CSS Generator</span>
-          <span class="mx-2">·</span>
-          <span>OpenAI Design System Reference</span>
-        </div>
-        <div class="text-smoke">
-          Foco em Performance Web &amp; Core Web Vitals (LCP, CLS, FCP)
-        </div>
-      </div>
-    </footer>
-  `;
+function renderPage() {
+  switch (state.tab) {
+    case "validate":
+      return renderValidationTab();
+    case "captures":
+      return renderCapturesTab();
+    case "settings":
+      return renderSettingsTab();
+    default:
+      return renderGeneratePage();
+  }
 }
 
 function render() {
   const app = document.getElementById("app");
   if (!app) return;
-
   app.innerHTML = `
-    ${renderTopNav()}
-    <main class="max-w-[1200px] w-full mx-auto px-6 py-6 space-y-10 flex-1">
-      ${
-        state.tab === "validate"
-          ? renderValidationTab()
-          : state.tab === "settings"
-            ? renderSettingsTab()
-            : `
-        ${renderHero()}
-        ${renderConfigurationCard()}
-        ${renderResults()}
-        ${renderManualCaptureSection()}
-      `
-      }
-    </main>
-    ${renderFooter()}
-  `;
-
-  attachEventListeners();
+    ${renderSidebar()}
+    ${renderTopbar()}
+    <main class="cd-main" id="conteudo" tabindex="-1">${renderPage()}</main>`;
+  document.title = `${PAGE_TITLES[state.tab] || "CSS crítico"} · ducktools`;
 }
 
-function attachEventListeners() {
-  document.querySelectorAll(".copy-html-block-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const urlResult = state.results[btn.dataset.urlIndex];
-      handleCopyHtmlBlock(urlResult, btn);
-    });
-  });
+// Eventos por delegação, sem handlers inline: a CSP do helmet
+// (script-src-attr 'none') os bloquearia quando a UI é servida pelo Express.
+// Botões declaram data-action (+ data-arg); campos declaram data-bind.
+const ACTIONS = {
+  addUrl,
+  clearUrls,
+  toggleBatchPaste,
+  applyBatchUrls: () =>
+    applyBatchUrls(document.getElementById("batch-paste-textarea")?.value || ""),
+  removeUrl: (arg) => removeUrl(Number(arg)),
+  startGenerate,
+  handleBatchGenerate,
+  handleRetryFailed,
+  handleDownloadAll,
+  exportBatchResults,
+  setTab: (arg) => setTab(arg),
+  setCombine: (arg) => setCombine(arg === "true"),
+  runValidation,
+  downloadValidationReport,
+  saveSettings,
+  resetSettingsForm,
+  noop: () => {},
+};
 
-  document.querySelectorAll(".download-html-block-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const urlResult = state.results[btn.dataset.urlIndex];
-      handleDownloadHtmlBlock(urlResult);
-    });
-  });
+document.addEventListener("click", (event) => {
+  const el = event.target.closest("[data-action]");
+  if (!el || el.disabled) return;
+  const action = ACTIONS[el.dataset.action];
+  if (!action) return;
+  if (el.tagName === "A") event.preventDefault();
+  action(el.dataset.arg);
+});
 
-  document.querySelectorAll(".validate-block-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      openValidation(state.results[btn.dataset.urlIndex]);
-    });
-  });
-
-  document.querySelectorAll(".delete-capture-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      handleDeleteCapture(btn.dataset.url);
-    });
-  });
+function bindValue(el) {
+  switch (el.dataset.bind) {
+    case "url":
+      return updateUrl(Number(el.dataset.index), el.value);
+    case "excluded":
+      return setExcludedSelectors(el.value);
+    case "option":
+      state[el.dataset.field] = el.checked;
+      return;
+    case "validation":
+      state.validation[el.dataset.field] = el.value;
+      return;
+    case "setting":
+      return updateSettingsField(el.dataset.field, el.value);
+  }
 }
+
+document.addEventListener("input", (event) => {
+  if (event.target.dataset?.bind) bindValue(event.target);
+});
+document.addEventListener("change", (event) => {
+  if (event.target.dataset?.bind) bindValue(event.target);
+});
+
+// Campos de URL: Enter adiciona outra; colar várias linhas separa as URLs.
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && event.target.dataset?.bind === "url") {
+    event.preventDefault();
+    addUrl();
+  }
+});
+document.addEventListener("paste", (event) => {
+  if (event.target.dataset?.bind === "url") {
+    handlePasteUrls(event, Number(event.target.dataset.index));
+  }
+});
+
+// Ações dos resultados e das capturas por delegação: os botões são recriados
+// a cada render.
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  const byIndex = (selector) => {
+    const btn = target.closest(selector);
+    return btn ? [btn, state.results[btn.dataset.urlIndex]] : null;
+  };
+
+  let hit = byIndex(".copy-html-block-btn");
+  if (hit) return handleCopyHtmlBlock(hit[1], hit[0]);
+  hit = byIndex(".download-html-block-btn");
+  if (hit) return handleDownloadHtmlBlock(hit[1]);
+  hit = byIndex(".validate-block-btn");
+  if (hit) return openValidation(hit[1]);
+
+  const del = target.closest(".delete-capture-btn");
+  if (del) return handleDeleteCapture(del.dataset.url);
+
+  // O cd-ui.js copia o <pre>; aqui só o aviso.
+  if (target.closest(".cd-code__copy")) return showToast("Código copiado.");
+
+  // O cd-dash.js troca a aba; guardamos qual, para sobreviver ao próximo render.
+  const tab = target.closest("[data-result-tab]");
+  if (tab) state.resultTabs[tab.dataset.resultTab] = tab.dataset.view;
+});
+
+document.addEventListener("keydown", (event) => {
+  const tab = event.target.closest?.("[data-result-tab]");
+  if (!tab || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  // cd-dash.js move o foco para a nova aba; registramos depois dele.
+  setTimeout(() => {
+    const current = document.activeElement?.closest?.("[data-result-tab]");
+    if (current) state.resultTabs[current.dataset.resultTab] = current.dataset.view;
+  });
+});
+
+// Área de upload do DS (cd-tools.js): soltar ou escolher arquivos dispara cd:files.
+document.addEventListener("cd:files", (event) => {
+  if (event.target.closest?.("#capture-drop")) {
+    handleImportCaptures({ files: event.detail.files });
+  }
+});
 
 // Initialization
 render();
 loadCaptures();
 loadSettings();
 
-// Global assignments for inline event handlers
-window.addUrl = addUrl;
-window.removeUrl = removeUrl;
-window.clearUrls = clearUrls;
-window.updateUrl = updateUrl;
-window.toggleBatchPaste = toggleBatchPaste;
-window.applyBatchUrls = applyBatchUrls;
-window.handlePasteUrls = handlePasteUrls;
-window.handleBatchGenerate = handleBatchGenerate;
-window.handleCopyHtmlBlock = handleCopyHtmlBlock;
-window.handleDownloadHtmlBlock = handleDownloadHtmlBlock;
-window.handleDownloadAll = handleDownloadAll;
-window.exportBatchResults = exportBatchResults;
-window.handleRetryFailed = handleRetryFailed;
-window.handleImportCaptures = handleImportCaptures;
-window.setTab = setTab;
-window.runValidation = runValidation;
-window.downloadValidationReport = downloadValidationReport;
-window.saveSettings = saveSettings;
-window.resetSettingsForm = resetSettingsForm;
-window.updateSettingsField = updateSettingsField;
+// Para depurar no console do navegador.
+Object.assign(window, { state, render });
 
 window.addEventListener("hashchange", () => {
   const tab = tabFromHash();
@@ -2114,5 +2020,3 @@ window.addEventListener("hashchange", () => {
     render();
   }
 });
-window.state = state;
-window.render = render;

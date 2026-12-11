@@ -1,15 +1,17 @@
 {
   "name": "critical-css-generator",
   "version": "1.0.0",
-  "description": "Batch critical CSS generator with first-fold mobile/desktop blocks and visual validation",
+  "description": "ducktools · CSS crítico: gerador em lote de CSS da primeira dobra (mobile/desktop) com validação visual",
   "main": "server.js",
   "type": "module",
   "scripts": {
+    "start": "vite build && NODE_OPTIONS='--max-http-header-size=32768 --no-deprecation' node server.js",
     "dev": "concurrently \"npm run server\" \"npm run client\"",
     "server": "NODE_OPTIONS='--max-http-header-size=32768 --no-deprecation' nodemon server.js",
     "client": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "tokens": "node scripts/build-tokens.mjs",
     "postinstall": "patch-package && npm run browsers",
     "browsers": "playwright install --only-shell chromium",
     "browsers:deps": "playwright install-deps chromium"

@@ -31,3 +31,7 @@ yarn-error.log*
 
 # vercel
 .vercel
+
+# design system: os previews são o catálogo visual do DS (dados de exemplo de
+# clientes, imagens servidas pelo host do DS); a aplicação não os usa
+/ducktools/components/**/preview.html

@@ -51,7 +51,18 @@ const app = express();
 const PORT = process.env.PORT || 9001;
 
 // Middleware
-app.use(helmet());
+// Defaults do helmet (CSP com script-src 'self' e sem handlers inline),
+// menos o que força HTTPS: a ferramenta roda em http (localhost ou o IP da
+// máquina na rede do time), e upgrade-insecure-requests/HSTS quebrariam os
+// assets nesse caso.
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: { 'upgrade-insecure-requests': null },
+    },
+    strictTransportSecurity: false,
+  }),
+);
 app.use(cors());
 // Manual captures carry the full rendered DOM plus every stylesheet.
 app.use(express.json({ limit: '30mb' }));
@@ -838,7 +849,7 @@ app.get('/{*splat}', (req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `🚀 Critical CSS Generator server running on http://localhost:${PORT}`,
+    `🦆 ducktools · CSS crítico em http://localhost:${PORT}`,
   );
   console.log(
     `📊 Batch API endpoint: http://localhost:${PORT}/api/critical/batch`,
