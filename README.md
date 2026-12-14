@@ -44,6 +44,7 @@ real e mostra se ele quebra algo.
 - **Em lote**: várias URLs por vez, 3 em paralelo, nunca duas do mesmo domínio.
 - **Mobile + desktop ou arquivo único**: um bloco por viewport, ou uma folha só com a união.
 - **Orçamento do primeiro pacote**: peso gzip de cada bloco contra a janela TCP inicial: ideal até 10 KB, limite 14,6 KB.
+- **Crítico publicado desatualizado**: se a página já serve um bloco gerado antes, ele é comparado com o novo e a interface avisa quando faltam seletores da primeira dobra (página mudou ou há correção nova), a causa típica de CLS mesmo com crítico.
 - **Validação visual**: compara estilo computado e screenshots (primeira pintura e cascade final) em mobile e desktop.
 - **Configurações**: filtros, proxies e navegador por projeto, editados na própria interface e fora do git.
 - **Páginas bloqueadas**: detecta WAF/anti-bot e tenta contexto limpo, proxy e captura manual.

@@ -1278,6 +1278,25 @@ function renderResultViews(urlResult, urlIndex) {
       .join("")}`;
 }
 
+// The page already serves a block from an earlier run that lacks rules the
+// new one has: those first-fold elements only get styled when the full CSS
+// arrives, which shows up as CLS.
+function renderStalePublishedAlert(published) {
+  const counts = published.viewports
+    .filter((v) => v.missingCount > 0)
+    .map((v) => `${escapeHtml(v.label)}: ${v.hasBlock ? `${v.missingCount} de ${v.total}` : "sem bloco"}`)
+    .join(" · ");
+  const sample = [...new Set(published.viewports.flatMap((v) => v.sample))];
+  const examples = sample.length
+    ? `<br>Ex.: ${sample.map((sel) => `<code>${escapeHtml(sel)}</code>`).join(", ")}`
+    : "";
+  return renderAlert({
+    tone: "warning",
+    title: "Crítico publicado desatualizado",
+    text: `O bloco que a página serve hoje não tem seletores da primeira dobra que o novo tem (${counts}). Esses elementos só ganham estilo quando o CSS completo chega e causam CLS. Republique o bloco abaixo.${examples}`,
+  });
+}
+
 function renderResult(urlResult, urlIndex) {
   const ok = (urlResult.configs || []).filter((c) => c.success);
   let host = urlResult.url;
@@ -1311,6 +1330,13 @@ function renderResult(urlResult, urlIndex) {
     )
     .join("");
 
+  const published = urlResult.published;
+  const publishedBadge = !published
+    ? ""
+    : published.stale
+      ? `<span class="cd-badge cd-badge--regressed" title="O bloco publicado na página não tem regras que o novo tem">${icon("history")}publicado desatualizado</span>`
+      : `<span class="cd-badge" title="O bloco publicado na página já tem todos os seletores do novo">${icon("check")}publicado em dia</span>`;
+
   return `
     <article class="dt-result">
       <header class="dt-result__head">
@@ -1322,7 +1348,9 @@ function renderResult(urlResult, urlIndex) {
         ${status}
       </header>
 
-      ${sizes || fixes ? `<div class="cd-out-meta">${sizes}${fixes}</div>` : ""}
+      ${sizes || fixes || publishedBadge ? `<div class="cd-out-meta">${sizes}${fixes}${publishedBadge}</div>` : ""}
+
+      ${published?.stale ? renderStalePublishedAlert(published) : ""}
 
       ${
         urlResult.error
