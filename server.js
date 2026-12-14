@@ -30,6 +30,7 @@ import {
 } from './lib/html-cleaner.js';
 import { detectPageFixes, appendPageFixes } from './lib/page-fixes.js';
 import { comparePublishedCritical } from './lib/published-check.js';
+import { apiGuard, isLoopbackRequest } from './lib/api-guard.js';
 import {
   optimizeCriticalCSS,
   auditCssBudget,
@@ -64,7 +65,12 @@ app.use(
     strictTransportSecurity: false,
   }),
 );
-app.use(cors());
+// Cross-origin calls are only for the manual-capture bookmarklet, which runs
+// inside the captured page and posts back here. Every other route is
+// same-origin only (see lib/api-guard.js).
+const captureCors = cors({ methods: ['POST'] });
+app.options('/api/capture', captureCors);
+app.use('/api', apiGuard);
 // Manual captures carry the full rendered DOM plus every stylesheet.
 app.use(express.json({ limit: '30mb' }));
 // Express 5 leaves req.body undefined when no JSON body was sent; routes
@@ -237,139 +243,200 @@ async function runBatch({
 }) {
   await jobStore.persist(batchJobs);
 
-  // Process URLs in parallel with controlled concurrency
-  const concurrencyLimit = 3; // Process 3 URLs simultaneously
-  const results = [];
+  // Up to 3 URLs at once, from a shared queue: a free slot takes the next URL
+  // right away instead of waiting for the slowest of a fixed group of 3.
+  // Visits to the same hostname are still serialized by runExclusive.
+  const concurrencyLimit = 3;
+  const results = new Array(urls.length);
 
   console.log(
     `🚀 Starting batch job ${jobId} for ${urls.length} URLs with ${configs.length} configurations`,
   );
 
-  // Process URLs in batches
-  for (let i = 0; i < urls.length; i += concurrencyLimit) {
-    const urlBatch = urls.slice(i, i + concurrencyLimit);
+  const processUrl = async (url, urlIndex) => {
+    console.log(`📄 Processing URL ${urlIndex + 1}/${urls.length}: ${url}`);
 
-    const batchPromises = urlBatch.map(async (url, batchIndex) => {
-      const urlIndex = i + batchIndex;
-      console.log(`📄 Processing URL ${urlIndex + 1}/${urls.length}: ${url}`);
+    const urlResults = {
+      url,
+      urlIndex,
+      configs: [],
+      success: true,
+      error: null,
+      blocked: false,
+      strategy: null,
+      processingTime: 0,
+    };
 
-      const urlResults = {
-        url,
-        urlIndex,
-        configs: [],
-        success: true,
-        error: null,
-        blocked: false,
-        strategy: null,
-        processingTime: 0,
-      };
+    const urlStartTime = Date.now();
+    const hostname = hostnameOf(url);
 
-      const urlStartTime = Date.now();
-      const hostname = hostnameOf(url);
+    try {
+      console.log(`  🛡️  Visiting ${url} with real browser (block check + snapshot)...`);
+      // Serialized per hostname: never hit the same WAF-protected domain
+      // with two visits at once, even if other URLs in this batch do.
+      const {
+        blockResult,
+        html: renderedHtml,
+        css: rawCss,
+        strategy,
+        publishedBlocks,
+      } = await runExclusive(hostname, () =>
+        resolvePage(url, { isolateFirstFold, ignoreHeadInlineStyles }),
+      );
 
-      try {
-        console.log(`  🛡️  Visiting ${url} with real browser (block check + snapshot)...`);
-        // Serialized per hostname: never hit the same WAF-protected domain
-        // with two visits at once, even if other URLs in this batch do.
-        const {
-          blockResult,
-          html: renderedHtml,
+      urlResults.strategy = strategy;
+
+      if (blockResult.blocked) {
+        console.warn(`  🚫 Blocked before generating CSS: ${blockResult.reason}`);
+        urlResults.success = false;
+        urlResults.blocked = true;
+        urlResults.error = blockResult.reason;
+        urlResults.blockDetails = blockResult;
+        urlResults.processingTime = Date.now() - urlStartTime;
+
+        const blockedJob = batchJobs.get(jobId);
+        if (blockedJob) {
+          blockedJob.completed++;
+          blockedJob.results.push(urlResults);
+          await persistQuietly();
+        }
+
+        return urlResults;
+      }
+
+      if (rawCss) {
+        // Deliberately NOT running this through the cssnano pipeline used
+        // for the critical CSS below: modern CSS-in-JS sites (e.g. GitHub)
+        // can produce several MB of raw CSS, and cssnano's default preset
+        // (mergeRules/discardDuplicates) can take minutes on input that
+        // size — a bad trade for what's meant to be a quick reference
+        // export, not a production-optimized bundle.
+        urlResults.fullCss = {
           css: rawCss,
-          strategy,
-          publishedBlocks,
-        } = await runExclusive(hostname, () =>
-          resolvePage(url, { isolateFirstFold, ignoreHeadInlineStyles }),
+          size: Buffer.from(rawCss).length,
+          originalSize: Buffer.from(rawCss).length,
+        };
+      }
+
+      let cleanHtml = renderedHtml;
+      const carousel = resetCarouselState(cleanHtml);
+      cleanHtml = carousel.html;
+      if (carousel.clones || carousel.styles) {
+        console.log(`  🎠 Carrosséis: ${carousel.clones} clone(s) removido(s), ${carousel.styles} style inline zerado(s)`);
+      }
+      if (Array.isArray(excludedSelectors) && excludedSelectors.length > 0) {
+        const cleanResult = removeExcludedElements(
+          cleanHtml,
+          excludedSelectors,
         );
-
-        urlResults.strategy = strategy;
-
-        if (blockResult.blocked) {
-          console.warn(`  🚫 Blocked before generating CSS: ${blockResult.reason}`);
-          urlResults.success = false;
-          urlResults.blocked = true;
-          urlResults.error = blockResult.reason;
-          urlResults.blockDetails = blockResult;
-          urlResults.processingTime = Date.now() - urlStartTime;
-
-          const blockedJob = batchJobs.get(jobId);
-          if (blockedJob) {
-            blockedJob.completed++;
-            blockedJob.results.push(urlResults);
-            await persistQuietly();
-          }
-
-          return urlResults;
-        }
-
-        if (rawCss) {
-          // Deliberately NOT running this through the cssnano pipeline used
-          // for the critical CSS below: modern CSS-in-JS sites (e.g. GitHub)
-          // can produce several MB of raw CSS, and cssnano's default preset
-          // (mergeRules/discardDuplicates) can take minutes on input that
-          // size — a bad trade for what's meant to be a quick reference
-          // export, not a production-optimized bundle.
-          urlResults.fullCss = {
-            css: rawCss,
-            size: Buffer.from(rawCss).length,
-            originalSize: Buffer.from(rawCss).length,
-          };
-        }
-
-        let cleanHtml = renderedHtml;
-        const carousel = resetCarouselState(cleanHtml);
-        cleanHtml = carousel.html;
-        if (carousel.clones || carousel.styles) {
-          console.log(`  🎠 Carrosséis: ${carousel.clones} clone(s) removido(s), ${carousel.styles} style inline zerado(s)`);
-        }
-        if (Array.isArray(excludedSelectors) && excludedSelectors.length > 0) {
-          const cleanResult = removeExcludedElements(
-            cleanHtml,
-            excludedSelectors,
+        cleanHtml = cleanResult.html;
+        if (cleanResult.removedCount > 0) {
+          console.log(
+            `  🧹 Removed ${cleanResult.removedCount} excluded DOM element(s) matching: ${cleanResult.removedDetails
+              .map((d) => `${d.selector} (${d.count})`)
+              .join(', ')}`,
           );
-          cleanHtml = cleanResult.html;
-          if (cleanResult.removedCount > 0) {
-            console.log(
-              `  🧹 Removed ${cleanResult.removedCount} excluded DOM element(s) matching: ${cleanResult.removedDetails
-                .map((d) => `${d.selector} (${d.count})`)
-                .join(', ')}`,
-            );
-          }
         }
+      }
 
-        const ignoreRules = buildCssIgnoreRules(excludedSelectors);
-        const userAgent = await getUserAgent();
+      const ignoreRules = buildCssIgnoreRules(excludedSelectors);
+      const userAgent = await getUserAgent();
 
-        // Third-party scripts with a known layout effect (GPT top anchor,
-        // OneTrust banner): their fix only goes into this page's critical CSS
-        // when the captured page actually loads them.
-        const pageFixes = detectPageFixes(renderedHtml);
-        urlResults.pageFixes = pageFixes.map(({ id, label, css }) => ({
-          id,
-          label,
-          applied: Boolean(css),
-        }));
-        for (const fix of pageFixes) {
-          console.log(`  🩹 ${fix.css ? 'Page fix' : 'Page fix skipped'}: ${fix.label}`);
+      // Third-party scripts with a known layout effect (GPT top anchor,
+      // OneTrust banner): their fix only goes into this page's critical CSS
+      // when the captured page actually loads them.
+      const pageFixes = detectPageFixes(renderedHtml);
+      urlResults.pageFixes = pageFixes.map(({ id, label, css }) => ({
+        id,
+        label,
+        applied: Boolean(css),
+      }));
+      for (const fix of pageFixes) {
+        console.log(`  🩹 ${fix.css ? 'Page fix' : 'Page fix skipped'}: ${fix.label}`);
+      }
+
+      if (combineDimensions && configs.length > 1) {
+        // Generate single CSS for multiple dimensions
+        try {
+          const dimensions = configs.map((config) => ({
+            width: config.width,
+            height: config.height,
+          }));
+
+          console.log(
+            `  🔄 Generating combined critical CSS for ${dimensions.length} dimensions...`,
+          );
+
+          // Ignored stylesheets ("ignoredStylesheets" in the settings
+          // center) are already dropped from the snapshot in visitUrl.
+          const filteredCss = await generateCriticalCss({
+            html: cleanHtml,
+            pageUrl: url,
+            dimensions,
+            userAgent,
+            ignoreRules,
+          });
+
+          const { css: finalCss, audit } = await optimizeCriticalCSS(
+            appendPageFixes(filteredCss, pageFixes),
+            {
+              aggressivePruning,
+              combineDuplicates: true,
+              targetLimit,
+              idealLimit,
+            },
+          );
+          assertNonEmptyCss(finalCss);
+
+          urlResults.configs.push({
+            config: {
+              name: `Combined (${configs
+                .map((c) => `${c.width}×${c.height}`)
+                .join(', ')})`,
+              device: 'combined',
+              width: Math.max(...configs.map((c) => c.width)),
+              height: Math.max(...configs.map((c) => c.height)),
+              dimensions: dimensions,
+            },
+            css: finalCss,
+            rawSize: audit.rawBytes,
+            gzipSize: audit.gzipBytes,
+            budget: audit,
+            success: true,
+            combined: true,
+          });
+
+          console.log(
+            `  ✅ Combined critical CSS generated successfully (${audit.rawFormatted} raw, ${audit.gzipFormatted} gzip - ${audit.status.toUpperCase()})`,
+          );
+        } catch (error) {
+          console.error(
+            `  ❌ Error generating combined critical CSS:`,
+            error.message,
+          );
+          urlResults.configs.push({
+            config: {
+              name: 'Combined Generation',
+              device: 'combined',
+            },
+            css: '',
+            success: false,
+            error: error.message,
+            combined: true,
+          });
         }
-
-        if (combineDimensions && configs.length > 1) {
-          // Generate single CSS for multiple dimensions
+      } else {
+        // Generate individual CSS for each configuration
+        for (const config of configs) {
           try {
-            const dimensions = configs.map((config) => ({
-              width: config.width,
-              height: config.height,
-            }));
-
             console.log(
-              `  🔄 Generating combined critical CSS for ${dimensions.length} dimensions...`,
+              `  🔄 Generating critical CSS for ${config.name} (${config.width}×${config.height})...`,
             );
 
-            // Ignored stylesheets ("ignoredStylesheets" in the settings
-            // center) are already dropped from the snapshot in visitUrl.
             const filteredCss = await generateCriticalCss({
               html: cleanHtml,
               pageUrl: url,
-              dimensions,
+              dimensions: [{ width: config.width, height: config.height }],
               userAgent,
               ignoreRules,
             });
@@ -386,158 +453,101 @@ async function runBatch({
             assertNonEmptyCss(finalCss);
 
             urlResults.configs.push({
-              config: {
-                name: `Combined (${configs
-                  .map((c) => `${c.width}×${c.height}`)
-                  .join(', ')})`,
-                device: 'combined',
-                width: Math.max(...configs.map((c) => c.width)),
-                height: Math.max(...configs.map((c) => c.height)),
-                dimensions: dimensions,
-              },
+              config,
               css: finalCss,
               rawSize: audit.rawBytes,
               gzipSize: audit.gzipBytes,
               budget: audit,
               success: true,
-              combined: true,
+              combined: false,
             });
 
             console.log(
-              `  ✅ Combined critical CSS generated successfully (${audit.rawFormatted} raw, ${audit.gzipFormatted} gzip - ${audit.status.toUpperCase()})`,
+              `  ✅ Critical CSS generated successfully for ${config.name} (${audit.rawFormatted} raw, ${audit.gzipFormatted} gzip - ${audit.status.toUpperCase()})`,
             );
           } catch (error) {
             console.error(
-              `  ❌ Error generating combined critical CSS:`,
+              `  ❌ Error generating critical CSS for ${config.name}:`,
               error.message,
             );
             urlResults.configs.push({
-              config: {
-                name: 'Combined Generation',
-                device: 'combined',
-              },
+              config,
               css: '',
               success: false,
               error: error.message,
-              combined: true,
+              combined: false,
             });
           }
-        } else {
-          // Generate individual CSS for each configuration
-          for (const config of configs) {
-            try {
-              console.log(
-                `  🔄 Generating critical CSS for ${config.name} (${config.width}×${config.height})...`,
-              );
-
-              const filteredCss = await generateCriticalCss({
-                html: cleanHtml,
-                pageUrl: url,
-                dimensions: [{ width: config.width, height: config.height }],
-                userAgent,
-                ignoreRules,
-              });
-
-              const { css: finalCss, audit } = await optimizeCriticalCSS(
-                appendPageFixes(filteredCss, pageFixes),
-                {
-                  aggressivePruning,
-                  combineDuplicates: true,
-                  targetLimit,
-                  idealLimit,
-                },
-              );
-              assertNonEmptyCss(finalCss);
-
-              urlResults.configs.push({
-                config,
-                css: finalCss,
-                rawSize: audit.rawBytes,
-                gzipSize: audit.gzipBytes,
-                budget: audit,
-                success: true,
-                combined: false,
-              });
-
-              console.log(
-                `  ✅ Critical CSS generated successfully for ${config.name} (${audit.rawFormatted} raw, ${audit.gzipFormatted} gzip - ${audit.status.toUpperCase()})`,
-              );
-            } catch (error) {
-              console.error(
-                `  ❌ Error generating critical CSS for ${config.name}:`,
-                error.message,
-              );
-              urlResults.configs.push({
-                config,
-                css: '',
-                success: false,
-                error: error.message,
-                combined: false,
-              });
-            }
-          }
         }
-
-        // The page may already serve a block from an earlier run: flag it
-        // when it lacks rules the new one has (page changed since, or a new
-        // page fix), since those first-fold elements shift once the full CSS
-        // arrives.
-        urlResults.published = comparePublishedCritical(
-          publishedBlocks,
-          urlResults.configs
-            .filter((c) => c.success)
-            .map((c) => ({
-              label: c.combined ? 'Combinado' : c.config.device === 'mobile' ? 'Mobile' : 'Desktop',
-              css: c.css,
-              widths: c.combined
-                ? c.config.dimensions.map((d) => d.width)
-                : [c.config.width],
-            })),
-        );
-        if (urlResults.published?.stale) {
-          console.log(
-            `  🕰️  Published critical CSS is out of date: ${urlResults.published.viewports
-              .map((v) => `${v.label} misses ${v.missingCount}/${v.total} selector(s)`)
-              .join(', ')}`,
-          );
-        }
-      } catch (error) {
-        console.error(`❌ Error processing URL ${url}:`, error.message);
-        urlResults.success = false;
-        urlResults.error = error.message;
       }
 
-      // A URL only counts as processed if at least one viewport produced CSS;
-      // otherwise the UI would show "Sucesso" next to an empty Drupal block.
-      if (
-        urlResults.success &&
-        urlResults.configs.length > 0 &&
-        !urlResults.configs.some((c) => c.success)
-      ) {
-        urlResults.success = false;
-        urlResults.error = urlResults.configs[0].error;
-      }
-
-      urlResults.processingTime = Date.now() - urlStartTime;
-
-      // Update batch job progress
-      const job = batchJobs.get(jobId);
-      if (job) {
-        job.completed++;
-        job.results.push(urlResults);
-        await persistQuietly();
-
+      // The page may already serve a block from an earlier run: flag it
+      // when it lacks rules the new one has (page changed since, or a new
+      // page fix), since those first-fold elements shift once the full CSS
+      // arrives.
+      urlResults.published = comparePublishedCritical(
+        publishedBlocks,
+        urlResults.configs
+          .filter((c) => c.success)
+          .map((c) => ({
+            label: c.combined ? 'Combinado' : c.config.device === 'mobile' ? 'Mobile' : 'Desktop',
+            css: c.css,
+            widths: c.combined
+              ? c.config.dimensions.map((d) => d.width)
+              : [c.config.width],
+          })),
+      );
+      if (urlResults.published?.stale) {
         console.log(
-          `📊 Progress: ${job.completed}/${job.totalUrls} URLs completed`,
+          `  🕰️  Published critical CSS is out of date: ${urlResults.published.viewports
+            .map((v) => `${v.label} misses ${v.missingCount}/${v.total} selector(s)`)
+            .join(', ')}`,
         );
       }
+    } catch (error) {
+      console.error(`❌ Error processing URL ${url}:`, error.message);
+      urlResults.success = false;
+      urlResults.error = error.message;
+    }
 
-      return urlResults;
-    });
+    // A URL only counts as processed if at least one viewport produced CSS;
+    // otherwise the UI would show "Sucesso" next to an empty Drupal block.
+    if (
+      urlResults.success &&
+      urlResults.configs.length > 0 &&
+      !urlResults.configs.some((c) => c.success)
+    ) {
+      urlResults.success = false;
+      urlResults.error = urlResults.configs[0].error;
+    }
 
-    const batchResults = await Promise.all(batchPromises);
-    results.push(...batchResults);
-  }
+    urlResults.processingTime = Date.now() - urlStartTime;
+
+    // Update batch job progress
+    const job = batchJobs.get(jobId);
+    if (job) {
+      job.completed++;
+      job.results.push(urlResults);
+      await persistQuietly();
+
+      console.log(
+        `📊 Progress: ${job.completed}/${job.totalUrls} URLs completed`,
+      );
+    }
+
+    return urlResults;
+  };
+
+  let nextIndex = 0;
+  const worker = async () => {
+    while (nextIndex < urls.length) {
+      const urlIndex = nextIndex++;
+      results[urlIndex] = await processUrl(urls[urlIndex], urlIndex);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(concurrencyLimit, urls.length) }, worker),
+  );
 
   // Update final job status
   const job = batchJobs.get(jobId);
@@ -695,7 +705,7 @@ app.post('/api/critical/batch/:jobId/retry', async (req, res) => {
 // Manual capture: a bookmarklet run from the user's own real browser posts
 // the rendered page here so a domain that blocks every automated path can
 // still be processed (used as the last fallback tier in resolvePage()).
-app.post('/api/capture', async (req, res) => {
+app.post('/api/capture', captureCors, async (req, res) => {
   const { url, html, sheets, skippedSheets, capturedAt } = req.body;
 
   if (!url || !html) {
@@ -815,8 +825,16 @@ app.get('/api/validate/:jobId', (req, res) => {
 });
 
 // Settings center: reads/writes critical.config.json (never committed).
+// Hooks file and Chromium flags only change from the server's own machine;
+// the UI shows them read-only elsewhere.
+const settingsResponse = (req, extra = {}) => ({
+  ...getSettings(),
+  privilegedEditable: isLoopbackRequest(req),
+  ...extra,
+});
+
 app.get('/api/settings', (req, res) => {
-  res.json(getSettings());
+  res.json(settingsResponse(req));
 });
 
 app.put('/api/settings', async (req, res) => {
@@ -829,12 +847,17 @@ app.put('/api/settings', async (req, res) => {
     });
   }
   try {
-    const { browserChanged } = await saveSettings(req.body?.values || {});
+    const { browserChanged, privilegedKept } = await saveSettings(req.body?.values || {}, {
+      allowPrivileged: isLoopbackRequest(req),
+    });
+    if (privilegedKept) {
+      console.warn('⚠️  Flags do Chromium/arquivo de hooks mantidos: só mudam a partir da própria máquina');
+    }
     // Browser settings (channel, flags, hooks, Accept-Language) only apply to
     // a new browser: the next visit relaunches it.
     if (browserChanged) await closeSharedBrowser();
     console.log(`⚙️  Configurações salvas${browserChanged ? ' (navegador reiniciado)' : ''}`);
-    res.json({ ...getSettings(), browserRestarted: browserChanged });
+    res.json(settingsResponse(req, { browserRestarted: browserChanged, privilegedKept }));
   } catch (error) {
     res.status(400).json({ error: error.message });
   }

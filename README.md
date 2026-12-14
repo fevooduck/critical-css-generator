@@ -45,7 +45,7 @@ real e mostra se ele quebra algo.
 - **Mobile + desktop ou arquivo único**: um bloco por viewport, ou uma folha só com a união.
 - **Orçamento do primeiro pacote**: peso gzip de cada bloco contra a janela TCP inicial: ideal até 10 KB, limite 14,6 KB.
 - **Crítico publicado desatualizado**: se a página já serve um bloco gerado antes, ele é comparado com o novo e a interface avisa quando faltam seletores da primeira dobra (página mudou ou há correção nova), a causa típica de CLS mesmo com crítico.
-- **Validação visual**: compara estilo computado e screenshots (primeira pintura e cascade final) em mobile e desktop.
+- **Validação visual**: compara estilo computado e screenshots (primeira pintura e cascade final) em mobile e desktop, e mede o CLS real com o CSS completo atrasado: o publicado hoje contra o bloco novo.
 - **Configurações**: filtros, proxies e navegador por projeto, editados na própria interface e fora do git.
 - **Páginas bloqueadas**: detecta WAF/anti-bot e tenta contexto limpo, proxy e captura manual.
 
@@ -64,9 +64,25 @@ npm start              # build da interface + servidor: http://localhost:9001
 | `npm start` | **Uso do dia a dia.** Faz o build e serve interface e API numa porta só (**9001**). Para o time usar a partir de uma máquina, abra `http://<ip-da-máquina>:9001`. |
 | `npm run dev` | Desenvolvimento. Interface com recarga automática em **http://localhost:9000** (Vite), que encaminha `/api` para o servidor na 9001 (nodemon). |
 | `npm run tokens` | Regera `styles/tokens.css` a partir do design system (rode quando o `ducktools/` mudar). |
+| `npm test` | Testes (`node:test`, sem dependências). Inclui uma regressão que roda o `critical` de verdade num snapshot de exemplo, então precisa do navegador baixado. |
 
 Mude a porta com `PORT=8080 npm start`. O favorito de captura manual envia
 para a porta 9001; se usar outra porta, use a importação do `.json`.
+
+### Acesso pela rede
+
+A API não tem login, então ela se protege de outra forma:
+
+- Só aceita o `Host` `localhost`, um IP ou o nome da máquina. Para abrir por
+  outro nome (ex.: `ferramentas.time.lan`), use
+  `ALLOWED_HOSTS=ferramentas.time.lan npm start` (lista separada por vírgula).
+- Escritas exigem `Content-Type: application/json`, e CORS só vale para o
+  `POST /api/capture` do favorito. Um site aberto no navegador não consegue
+  chamar a API.
+- **Flags do Chromium** (`browser.launchArgs`) e **arquivo de hooks**
+  (`hooksFile`) viram código no servidor. Por isso só mudam quando a
+  ferramenta é aberta na própria máquina (localhost). Pela rede, esses campos
+  aparecem somente leitura e o servidor mantém o valor salvo.
 
 ### Navegador e pacotes do sistema
 
@@ -135,9 +151,9 @@ alternar entre setups.
 | `acceptLanguage` | Cabeçalho `Accept-Language` das visitas |
 | `urlPlaceholder` | URL de exemplo exibida na interface |
 | `proxies` | `{ "hostname": "http://usuario:senha@host:porta" }`, usados quando o acesso direto é bloqueado |
-| `browser.channel` | Vazio = headless shell do Playwright; `chromium`, `chrome` ou `msedge` |
-| `browser.launchArgs` | Flags extras do Chromium |
-| `hooksFile` | Módulo opcional de hooks do navegador (abaixo) |
+| `browser.channel` | Vazio = headless shell do Playwright; `chromium`, `chrome` ou `msedge` (outros valores são recusados) |
+| `browser.launchArgs` | Flags extras do Chromium. Só muda pela própria máquina |
+| `hooksFile` | Módulo opcional de hooks do navegador (abaixo), dentro da pasta do projeto. Só muda pela própria máquina |
 
 As senhas de proxy aparecem mascaradas na interface; deixar `********` mantém a
 senha salva. Um `proxies.json` antigo na raiz ainda é lido quando a

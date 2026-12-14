@@ -12,6 +12,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "tokens": "node scripts/build-tokens.mjs",
+    "test": "node --test 'test/**/*.test.js'",
     "postinstall": "patch-package && npm run browsers",
     "browsers": "playwright install --only-shell chromium",
     "browsers:deps": "playwright install-deps chromium"

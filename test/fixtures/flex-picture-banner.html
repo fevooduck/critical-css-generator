@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Fixture: banner em container flex</title>
+<style>
+/* Mesma estrutura do banner single-image da Carnation: <picture> como item
+   de um container flex. Sem a regra de largura do picture, ele encolhe para
+   0 até o CSS completo chegar e depois empurra a página (CLS ~0,19). */
+body{margin:0;font-family:sans-serif}
+img{max-width:100%;height:auto;display:block}
+.single-image .container{display:flex;justify-content:center;max-width:120rem}
+.single-image .container img{width:100%}
+.single-image .container .single-image__picture{width:100%;max-width:var(--si-w-m,100%)}
+@media (min-width:992px){.single-image .container .single-image__picture{max-width:var(--si-w-d,100%)}}
+.single-image .container .single-image__picture img{margin-inline:auto}
+.section-title{padding:2rem 1rem;text-align:center}
+.section-title h1{font-size:2rem;margin:0}
+.below-fold{margin-top:3000px}
+.below-fold .only-here{color:red}
+.card:hover{color:blue}
+</style>
+</head>
+<body>
+<main>
+  <section class="single-image">
+    <div class="container">
+      <picture class="single-image__picture" style="--si-w-m: 500px; --si-w-d: 1200px;">
+        <source media="(min-width: 992px)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="1200" height="300">
+        <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="Banner" width="500" height="367">
+      </picture>
+    </div>
+  </section>
+  <section class="section-title"><h1 class="card">Marca</h1></section>
+  <section class="below-fold"><p class="only-here">rodapé</p></section>
+</main>
+</body>
+</html>
