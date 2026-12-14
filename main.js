@@ -857,6 +857,7 @@ function applySettings(data) {
     file: data.file,
     exists: data.exists,
     defaults: data.defaults,
+    privilegedEditable: data.privilegedEditable !== false,
     form: toSettingsForm(data.values),
   });
 }
@@ -877,7 +878,14 @@ function updateSettingsField(field, value) {
 
 function resetSettingsForm() {
   if (!state.settings.defaults) return;
+  const current = state.settings.form;
   state.settings.form = toSettingsForm(state.settings.defaults);
+  // Read-only here: keep what the server has instead of showing defaults
+  // that would not be saved anyway.
+  if (!state.settings.privilegedEditable && current) {
+    state.settings.form.browserLaunchArgs = current.browserLaunchArgs;
+    state.settings.form.hooksFile = current.hooksFile;
+  }
   state.settings.message = "Padrões carregados no formulário. Salve para aplicar.";
   state.settings.error = "";
   render();
@@ -901,6 +909,9 @@ async function saveSettings() {
     st.message = data.browserRestarted
       ? "Configurações salvas. O navegador será reaberto na próxima captura."
       : "Configurações salvas.";
+    if (data.privilegedKept) {
+      st.message += " Flags do Chromium e arquivo de hooks não mudaram: só a própria máquina do servidor pode alterá-los.";
+    }
     showToast("Configurações salvas.");
   } catch (error) {
     st.error = error.message;
@@ -1494,6 +1505,56 @@ function renderDiffGroups(groups, emptyText) {
     </div>`;
 }
 
+const CLS_RATINGS = {
+  good: { tone: "good", label: "bom" },
+  "needs-improvement": { tone: "warning", label: "precisa melhorar" },
+  poor: { tone: "critical", label: "ruim" },
+};
+
+const formatCls = (value) => value.toFixed(3).replace(".", ",");
+
+function renderClsMeasure(label, m) {
+  const r = CLS_RATINGS[m.rating] || CLS_RATINGS.poor;
+  const sources = m.sources.length
+    ? `<ul class="dt-cls__sources">${m.sources
+        .map((s) => `<li><code>${escapeHtml(s.element)}</code> <span class="dt-mono">${formatCls(s.value)}</span></li>`)
+        .join("")}</ul>`
+    : '<p class="dt-help">Nenhum deslocamento.</p>';
+  return `
+    <div class="dt-cls__col">
+      <p class="dt-cls__label">${label}</p>
+      <p class="dt-cls__value"><span class="dt-mono">${formatCls(m.value)}</span> ${renderStatus(r.tone, r.label)}</p>
+      ${sources}
+    </div>`;
+}
+
+// Test C: measured CLS, page as published vs. with this block.
+function renderClsTest(cls) {
+  if (!cls) return "";
+  const intro = `<h3 class="dt-h3">Teste C · CLS medido, com o CSS completo atrasado</h3>`;
+  if (cls.error) {
+    return `<div class="dt-test">${intro}${renderAlert({ tone: "warning", title: "Não foi possível medir o CLS", text: escapeHtml(cls.error) })}</div>`;
+  }
+  const { published, candidate } = cls;
+  const delta = candidate.value - published.value;
+  const summary =
+    Math.abs(delta) < 0.01
+      ? "O bloco novo não muda o CLS em relação ao que está publicado."
+      : delta < 0
+        ? `Republicar o bloco reduz o CLS em <strong>${formatCls(-delta)}</strong>.`
+        : `<strong>O bloco novo aumenta o CLS em ${formatCls(delta)}</strong> em relação ao publicado.`;
+  return `
+    <div class="dt-test">
+      ${intro}
+      <p class="dt-help">A página carregada de novo com as folhas externas chegando ${(cls.delayMs / 1000).toLocaleString("pt-BR")} s depois, como numa rede lenta. Anúncios e widgets variam entre carregamentos, então diferenças pequenas são ruído. ${summary}</p>
+      <p class="dt-help">Por elemento: a soma de todos os deslocamentos em que ele aparece, por isso pode passar do CLS (que é a pior janela de 5 s).</p>
+      <div class="dt-cls">
+        ${renderClsMeasure(published.hadBlock ? "Publicado hoje" : "Publicado hoje (sem bloco crítico)", published)}
+        ${renderClsMeasure("Com este bloco", candidate)}
+      </div>
+    </div>`;
+}
+
 function renderViewportReport(result, productionPosition) {
   const { viewport } = result;
   const head = `
@@ -1584,6 +1645,8 @@ function renderViewportReport(result, productionPosition) {
         </div>
         <p class="dt-help">Fontes web também chegam com o CSS completo, então diferenças de texto nas imagens são normais. A tabela compara estilos computados e é a referência mais precisa.</p>
       </div>
+
+      ${renderClsTest(result.cls)}
     </article>`;
 }
 
@@ -1729,10 +1792,10 @@ function renderCapturesTab() {
 
 // ---------- Configurações ----------
 
-function renderSettingsField({ field, label, help, rows = 0, placeholder = "", mono = true }) {
+function renderSettingsField({ field, label, help, rows = 0, placeholder = "", mono = true, readOnly = false }) {
   const value = escapeHtml(state.settings.form[field]);
   const id = `set-${field}`;
-  const common = `id="${id}" data-bind="setting" data-field="${field}" spellcheck="false" placeholder="${escapeHtml(placeholder)}"`;
+  const common = `id="${id}" data-bind="setting" data-field="${field}" spellcheck="false" placeholder="${escapeHtml(placeholder)}"${readOnly ? " readonly" : ""}`;
   const input = rows
     ? `<textarea class="cd-textarea dt-textarea--sm ${mono ? "dt-mono" : ""}" rows="${rows}" ${common}>${value}</textarea>`
     : `<input class="cd-input ${mono ? "dt-mono" : ""}" type="text" value="${value}" ${common} />`;
@@ -1777,6 +1840,11 @@ function renderSettingsTab() {
       }`;
   }
 
+  // Flags and hooks become code on the server: editable only from its own
+  // machine (the server keeps them as they are otherwise).
+  const localOnlyHint = st.privilegedEditable
+    ? ""
+    : " <strong>Só dá para mudar abrindo a ferramenta na própria máquina do servidor (localhost).</strong>";
   const channelOptions = BROWSER_CHANNELS.map(
     ([value, label]) =>
       `<option value="${value}" ${st.form.browserChannel === value ? "selected" : ""}>${escapeHtml(label)}</option>`,
@@ -1862,14 +1930,16 @@ function renderSettingsTab() {
             ${renderSettingsField({
               field: "browserLaunchArgs",
               label: "Flags extras do Chromium",
-              help: "Uma flag por linha, ex.: <code>--lang=pt-BR</code>.",
+              help: `Uma flag por linha, ex.: <code>--lang=pt-BR</code>.${localOnlyHint}`,
               rows: 3,
+              readOnly: !st.privilegedEditable,
             })}
             ${renderSettingsField({
               field: "hooksFile",
               label: "Arquivo de hooks do navegador",
-              help: "Módulo ES opcional, relativo à raiz do projeto (ver README). Arquivo ausente = sem hooks. A pasta <code>local/</code> fica fora do git.",
+              help: `Módulo ES opcional, relativo à raiz do projeto (ver README). Arquivo ausente = sem hooks. A pasta <code>local/</code> fica fora do git.${localOnlyHint}`,
               placeholder: "local/browser-hooks.js",
+              readOnly: !st.privilegedEditable,
             })}
           `,
         )}
