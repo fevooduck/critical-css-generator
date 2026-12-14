@@ -29,6 +29,7 @@ import {
   resetCarouselState,
 } from './lib/html-cleaner.js';
 import { detectPageFixes, appendPageFixes } from './lib/page-fixes.js';
+import { comparePublishedCritical } from './lib/published-check.js';
 import {
   optimizeCriticalCSS,
   auditCssBudget,
@@ -275,6 +276,7 @@ async function runBatch({
           html: renderedHtml,
           css: rawCss,
           strategy,
+          publishedBlocks,
         } = await runExclusive(hostname, () =>
           resolvePage(url, { isolateFirstFold, ignoreHeadInlineStyles }),
         );
@@ -474,6 +476,30 @@ async function runBatch({
               });
             }
           }
+        }
+
+        // The page may already serve a block from an earlier run: flag it
+        // when it lacks rules the new one has (page changed since, or a new
+        // page fix), since those first-fold elements shift once the full CSS
+        // arrives.
+        urlResults.published = comparePublishedCritical(
+          publishedBlocks,
+          urlResults.configs
+            .filter((c) => c.success)
+            .map((c) => ({
+              label: c.combined ? 'Combinado' : c.config.device === 'mobile' ? 'Mobile' : 'Desktop',
+              css: c.css,
+              widths: c.combined
+                ? c.config.dimensions.map((d) => d.width)
+                : [c.config.width],
+            })),
+        );
+        if (urlResults.published?.stale) {
+          console.log(
+            `  🕰️  Published critical CSS is out of date: ${urlResults.published.viewports
+              .map((v) => `${v.label} misses ${v.missingCount}/${v.total} selector(s)`)
+              .join(', ')}`,
+          );
         }
       } catch (error) {
         console.error(`❌ Error processing URL ${url}:`, error.message);
