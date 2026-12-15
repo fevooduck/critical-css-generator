@@ -232,7 +232,9 @@ terminados há mais de uma hora são limpos.
    resultado depois.
 4. **Correções de página** (`lib/page-fixes.js`): correções de CLS para scripts
    de terceiros conhecidos (âncora de topo do Google Publisher Tag, banner do
-   OneTrust), aplicadas só quando a página os carrega.
+   OneTrust), aplicadas só quando a página os carrega. A reserva de espaço do
+   anúncio âncora do topo pode ser desligada por geração no toggle "Reservar
+   espaço do anúncio do topo" (`reserveTopAnchorAd: false` na API).
 5. **Otimização** (`lib/css-optimizer.js`): poda com PostCSS + cssnano e a
    auditoria do orçamento gzip.
 6. **Camada de cascade**: o resultado vai dentro de `@layer critical { … }`.

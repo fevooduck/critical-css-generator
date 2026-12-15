@@ -61,6 +61,7 @@ const state = {
   aggressivePruning: true,
   isolateFirstFold: true,
   ignoreHeadInlineStyles: true,
+  reserveTopAnchorAd: true,
   batchProgress: null,
   currentJobId: null,
   lastJobId: null,
@@ -361,6 +362,7 @@ async function handleBatchGenerate() {
         aggressivePruning: state.aggressivePruning,
         isolateFirstFold: state.isolateFirstFold,
         ignoreHeadInlineStyles: state.ignoreHeadInlineStyles,
+        reserveTopAnchorAd: state.reserveTopAnchorAd,
         async: true,
       }),
     });
@@ -1215,6 +1217,11 @@ function renderOptionsCard() {
           "ignoreHeadInlineStyles",
           "Ignorar &lt;style&gt; do &lt;head&gt;",
           "Descarta o CSS inline do &lt;head&gt; (ex.: um crítico antigo). Desligue em sites com CSS-in-JS.",
+        )}
+        ${toggle(
+          "reserveTopAnchorAd",
+          "Reservar espaço do anúncio do topo",
+          "Em páginas com o anúncio âncora do topo do GPT (TOP_ANCHOR), adiciona o padding-top que ele aplica no &lt;body&gt;. Evita CLS; desligue para não reservar o espaço.",
         )}
 
         <div class="cd-opts__row">

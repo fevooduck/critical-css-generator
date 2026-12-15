@@ -112,6 +112,7 @@ function parseBatchParams(body = {}) {
     aggressivePruning = true,
     isolateFirstFold = true,
     ignoreHeadInlineStyles = false,
+    reserveTopAnchorAd = true,
     targetLimit = TCP_INITCWND_CEILING_BYTES,
     idealLimit = IDEAL_CRITICAL_GZIP_BYTES,
   } = body;
@@ -149,6 +150,7 @@ function parseBatchParams(body = {}) {
       aggressivePruning,
       isolateFirstFold,
       ignoreHeadInlineStyles,
+      reserveTopAnchorAd,
       targetLimit,
       idealLimit,
     },
@@ -173,6 +175,7 @@ function startBatch(params) {
     aggressivePruning: params.aggressivePruning,
     isolateFirstFold: params.isolateFirstFold,
     ignoreHeadInlineStyles: params.ignoreHeadInlineStyles,
+    reserveTopAnchorAd: params.reserveTopAnchorAd,
     targetLimit: params.targetLimit,
     idealLimit: params.idealLimit,
   });
@@ -232,6 +235,7 @@ async function runBatch({
   aggressivePruning,
   isolateFirstFold,
   ignoreHeadInlineStyles,
+  reserveTopAnchorAd,
   targetLimit,
   idealLimit,
 }) {
@@ -341,8 +345,11 @@ async function runBatch({
 
         // Third-party scripts with a known layout effect (GPT top anchor,
         // OneTrust banner): their fix only goes into this page's critical CSS
-        // when the captured page actually loads them.
-        const pageFixes = detectPageFixes(renderedHtml);
+        // when the captured page actually loads them. The GPT one reserves
+        // ad space and can be turned off per run ("reserveTopAnchorAd").
+        const pageFixes = detectPageFixes(renderedHtml, {
+          gptTopAnchor: reserveTopAnchorAd !== false,
+        });
         urlResults.pageFixes = pageFixes.map(({ id, label, css }) => ({
           id,
           label,
@@ -590,6 +597,7 @@ async function runBatch({
       aggressivePruning,
       isolateFirstFold,
       ignoreHeadInlineStyles,
+      reserveTopAnchorAd,
       processingTime: job?.totalTime || 0,
       budgetSummary: {
         totalRawBytes,
@@ -685,6 +693,7 @@ app.post('/api/critical/batch/:jobId/retry', async (req, res) => {
     aggressivePruning: originalJob.aggressivePruning !== false,
     isolateFirstFold: originalJob.isolateFirstFold !== false,
     ignoreHeadInlineStyles: originalJob.ignoreHeadInlineStyles === true,
+    reserveTopAnchorAd: originalJob.reserveTopAnchorAd !== false,
     targetLimit: originalJob.targetLimit,
     idealLimit: originalJob.idealLimit,
   });
