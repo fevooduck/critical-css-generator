@@ -56,5 +56,5 @@ Primeira versão numerada: o que estava na `main` até o PR #5.
 - Correções de CLS para o anúncio âncora do topo (GPT), com a reserva de
   espaço opcional, e para o banner do OneTrust.
 
-[1.1.0]: https://github.com/fevooduck/critical-css-generator/compare/466b397...v1.1.0
-[1.0.0]: https://github.com/fevooduck/critical-css-generator/tree/466b397
+[1.1.0]: https://github.com/fevooduck/critical-css-generator/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/fevooduck/critical-css-generator/releases/tag/v1.0.0
