@@ -30,6 +30,8 @@ import {
 } from './lib/html-cleaner.js';
 import { detectPageFixes, appendPageFixes } from './lib/page-fixes.js';
 import { comparePublishedCritical } from './lib/published-check.js';
+import { mergeCriticalCss } from './lib/url-merge.js';
+import { APP_VERSION, getVersionInfo } from './lib/version.js';
 import {
   optimizeCriticalCSS,
   auditCssBudget,
@@ -107,6 +109,7 @@ function parseBatchParams(body = {}) {
     urls,
     configs,
     combineDimensions = false,
+    mergeUrls = false,
     batchId,
     excludedSelectors = config.defaultExcludedSelectors,
     aggressivePruning = true,
@@ -143,6 +146,7 @@ function parseBatchParams(body = {}) {
       urls,
       configs,
       combineDimensions,
+      mergeUrls: mergeUrls === true && urls.length > 1,
       jobId:
         batchId ||
         `batch_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
@@ -171,6 +175,7 @@ function startBatch(params) {
     startTime: new Date(),
     configs,
     combineDimensions: params.combineDimensions,
+    mergeUrls: params.mergeUrls,
     excludedSelectors: params.excludedSelectors,
     aggressivePruning: params.aggressivePruning,
     isolateFirstFold: params.isolateFirstFold,
@@ -226,11 +231,98 @@ app.post('/api/critical/batch', async (req, res) => {
   return respondWithBatch(res, params, req.body.async === true);
 });
 
+// One block for every page of the batch ("mergeUrls"): per viewport, the
+// union of the pages' blocks, with the rules that would leak onto another
+// page scoped to their own pages (lib/url-merge.js). Pages that failed stay
+// out; with fewer than two left there is nothing to merge.
+async function buildMergedResult(results, mergeInputs, { aggressivePruning, targetLimit, idealLimit }) {
+  const sources = results
+    .filter((r) => r.success && mergeInputs.has(r.urlIndex))
+    .sort((a, b) => a.urlIndex - b.urlIndex);
+  const skipped = results.filter((r) => !sources.includes(r)).map((r) => r.url);
+  if (sources.length < 2) {
+    return {
+      success: false,
+      error: 'A união precisa de pelo menos duas URLs geradas com sucesso.',
+      urls: sources.map((r) => r.url),
+      skipped,
+    };
+  }
+
+  console.log(`🧬 Merging the critical CSS of ${sources.length} URLs into one block...`);
+  const configs = [];
+  // Same position = same viewport (or the combined sheet) in every page.
+  const slots = Math.max(...sources.map((r) => r.configs.length));
+  for (let slot = 0; slot < slots; slot++) {
+    const pages = sources
+      .map((r) => ({ result: r, configResult: r.configs[slot] }))
+      .filter(({ configResult }) => configResult?.success);
+    const config = pages[0]?.configResult.config;
+    if (pages.length < sources.length) {
+      configs.push({
+        config: config || { name: `Viewport ${slot + 1}` },
+        css: '',
+        success: false,
+        error: 'Alguma URL não gerou esta viewport: a união ficaria incompleta.',
+      });
+      continue;
+    }
+    try {
+      const merge = mergeCriticalCss(
+        pages.map(({ result, configResult }) => ({
+          url: result.url,
+          css: configResult.css,
+          ...mergeInputs.get(result.urlIndex),
+        })),
+      );
+      const { css, audit } = await optimizeCriticalCSS(merge.css, {
+        aggressivePruning,
+        // Each block was already deduplicated; combining again would move
+        // the scoped rules into earlier ones and change the cascade.
+        combineDuplicates: false,
+        targetLimit,
+        idealLimit,
+      });
+      assertNonEmptyCss(css);
+      configs.push({
+        config,
+        css,
+        rawSize: audit.rawBytes,
+        gzipSize: audit.gzipBytes,
+        budget: audit,
+        success: true,
+        combined: Boolean(pages[0].configResult.combined),
+        merge: {
+          rules: merge.rules,
+          perPage: merge.perPage,
+          scoped: merge.scoped,
+          dropped: merge.dropped,
+        },
+      });
+      console.log(
+        `  ✅ ${config.name}: ${merge.rules} rule(s), ${merge.scoped.length} scoped, ${merge.dropped.length} dropped (${audit.gzipFormatted} gzip - ${audit.status.toUpperCase()})`,
+      );
+    } catch (error) {
+      console.error(`  ❌ Merge failed for ${config?.name}:`, error.message);
+      configs.push({ config, css: '', success: false, error: error.message });
+    }
+  }
+
+  return {
+    success: configs.some((c) => c.success),
+    url: sources[0].url,
+    urls: sources.map((r) => r.url),
+    skipped,
+    configs,
+  };
+}
+
 async function runBatch({
   jobId,
   urls,
   configs,
   combineDimensions,
+  mergeUrls,
   excludedSelectors,
   aggressivePruning,
   isolateFirstFold,
@@ -240,6 +332,11 @@ async function runBatch({
   idealLimit,
 }) {
   await jobStore.persist(batchJobs);
+
+  // Snapshot and full CSS of each page, kept in memory (not in the job) for
+  // the URL merge at the end: it checks the rules of one page against the
+  // DOM and the CSS of the others.
+  const mergeInputs = new Map();
 
   // Process URLs in parallel with controlled concurrency
   const concurrencyLimit = 3; // Process 3 URLs simultaneously
@@ -339,6 +436,8 @@ async function runBatch({
             );
           }
         }
+
+        if (mergeUrls) mergeInputs.set(urlIndex, { html: cleanHtml, fullCss: rawCss || '' });
 
         const ignoreRules = buildCssIgnoreRules(excludedSelectors);
         const userAgent = await getUserAgent();
@@ -546,9 +645,19 @@ async function runBatch({
     results.push(...batchResults);
   }
 
+  const merged = mergeUrls
+    ? await buildMergedResult(results, mergeInputs, {
+        aggressivePruning,
+        targetLimit,
+        idealLimit,
+      })
+    : null;
+  mergeInputs.clear();
+
   // Update final job status
   const job = batchJobs.get(jobId);
   if (job) {
+    job.merged = merged;
     job.endTime = new Date();
     job.totalTime = job.endTime - new Date(job.startTime);
   }
@@ -594,6 +703,7 @@ async function runBatch({
       totalConfigs: configs.length,
       successfulConfigs: totalConfigs,
       combineDimensions,
+      mergeUrls,
       aggressivePruning,
       isolateFirstFold,
       ignoreHeadInlineStyles,
@@ -621,6 +731,7 @@ async function runBatch({
   return {
     jobId,
     results,
+    merged,
     summary,
     optimizedCSS: {
       success: !!primaryCss,
@@ -659,6 +770,7 @@ app.get('/api/critical/batch/:jobId', (req, res) => {
         ? job.results.map(({ fullCss, ...rest }) => rest)
         : job.results,
     summary: job.summary || null,
+    merged: job.status === 'processing' ? null : job.merged || null,
     error: job.error || null,
     timing: {
       startTime: job.startTime,
@@ -850,9 +962,15 @@ app.put('/api/settings', async (req, res) => {
 });
 
 // Health check endpoint
+// Running version and the latest GitHub release (cached for hours).
+app.get('/api/version', async (req, res) => {
+  res.json(await getVersionInfo());
+});
+
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'OK',
+    version: APP_VERSION,
     timestamp: new Date().toISOString(),
     activeBatchJobs: batchJobs.size,
   });
@@ -884,7 +1002,7 @@ app.get('/{*splat}', (req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `🦆 ducktools · CSS crítico em http://localhost:${PORT}`,
+    `🦆 ducktools · CSS crítico v${APP_VERSION} em http://localhost:${PORT}`,
   );
   console.log(
     `📊 Batch API endpoint: http://localhost:${PORT}/api/critical/batch`,

@@ -1,6 +1,6 @@
 {
   "name": "critical-css-generator",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "ducktools · CSS crítico: gerador em lote de CSS da primeira dobra (mobile/desktop) com validação visual",
   "main": "server.js",
   "type": "module",
@@ -14,7 +14,8 @@
     "tokens": "node scripts/build-tokens.mjs",
     "postinstall": "patch-package && npm run browsers",
     "browsers": "playwright install --only-shell chromium",
-    "browsers:deps": "playwright install-deps chromium"
+    "browsers:deps": "playwright install-deps chromium",
+    "update": "git pull --ff-only && npm install"
   },
   "engines": {
     "node": ">=24"
@@ -28,12 +29,17 @@
     "helmet": "^8.3.0",
     "playwright": "^1.64.1",
     "postcss": "^8.5.32",
-    "postcss-combine-duplicated-selectors": "^11.0.0"
+    "postcss-combine-duplicated-selectors": "^11.0.0",
+    "postcss-selector-parser": "^7.2.1"
   },
   "devDependencies": {
     "concurrently": "^10.0.6",
     "nodemon": "^3.1.14",
     "patch-package": "^8.0.1",
     "vite": "^8.3.5"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fevooduck/critical-css-generator.git"
   }
 }

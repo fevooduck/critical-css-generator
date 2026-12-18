@@ -54,6 +54,8 @@ body.cd-root { margin: 0; background: var(--app-bg); }
 .dt-result__host svg { width: 18px; height: 18px; color: var(--cyan-ink); }
 .dt-result__meta { margin: 0; font-size: 12px; color: var(--ink-muted); }
 .dt-result .cd-url { max-width: 100%; color: var(--ink-body); }
+.dt-merge-urls { margin: var(--space-1) 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dt-merge-urls li { min-width: 0; }
 .dt-size { display: inline-flex; align-items: center; gap: 8px; margin-right: var(--space-3); }
 
 /* Código: quebra visual sem mudar o texto (o "Copiar" lê o <pre>) */
@@ -91,3 +93,6 @@ body.cd-root { margin: 0; background: var(--app-bg); }
 .dt-settings { align-items: start; }
 .dt-stack { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 @media (max-width: 1100px) { .dt-settings { grid-template-columns: minmax(0, 1fr); } }
+.dt-version { margin: var(--space-2) 0 0; padding: 0 var(--space-3); display: flex; flex-direction: column; gap: 2px; font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted); }
+.dt-version__update { color: var(--cyan-ink); font-weight: 600; text-decoration: none; }
+.dt-version__update:hover { text-decoration: underline; }

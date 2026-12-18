@@ -43,6 +43,7 @@ real e mostra se ele quebra algo.
 
 - **Em lote**: várias URLs por vez, 3 em paralelo, nunca duas do mesmo domínio.
 - **Mobile + desktop ou arquivo único**: um bloco por viewport, ou uma folha só com a união.
+- **União de URLs**: um bloco só para páginas do mesmo template com variações (receita com e sem galeria). Regras que vazariam para outra página saem restritas à página de origem.
 - **Orçamento do primeiro pacote**: peso gzip de cada bloco contra a janela TCP inicial: ideal até 10 KB, limite 14,6 KB.
 - **Crítico publicado desatualizado**: se a página já serve um bloco gerado antes, ele é comparado com o novo e a interface avisa quando faltam seletores da primeira dobra (página mudou ou há correção nova), a causa típica de CLS mesmo com crítico.
 - **Validação visual**: compara estilo computado e screenshots (primeira pintura e cascade final) em mobile e desktop.
@@ -64,6 +65,7 @@ npm start              # build da interface + servidor: http://localhost:9001
 | `npm start` | **Uso do dia a dia.** Faz o build e serve interface e API numa porta só (**9001**). Para o time usar a partir de uma máquina, abra `http://<ip-da-máquina>:9001`. |
 | `npm run dev` | Desenvolvimento. Interface com recarga automática em **http://localhost:9000** (Vite), que encaminha `/api` para o servidor na 9001 (nodemon). |
 | `npm run tokens` | Regera `styles/tokens.css` a partir do design system (rode quando o `ducktools/` mudar). |
+| `npm run update` | Baixa a versão nova (`git pull --ff-only`) e reinstala as dependências. Ver [atualizar](#-atualizar). |
 
 Mude a porta com `PORT=8080 npm start`. O favorito de captura manual envia
 para a porta 9001; se usar outra porta, use a importação do `.json`.
@@ -81,6 +83,48 @@ nada à mão: `npm run browsers:deps` (`playwright install-deps chromium`)
 instala exatamente o que a sua distribuição pede. macOS e Windows não precisam
 de nada extra. Se escolher o Chromium completo ou um Chrome instalado nas
 Configurações, instale com `npx playwright install chromium` ou use o do sistema.
+
+## `//` atualizar
+
+A versão em uso aparece no pé da barra lateral. Quando sai uma release nova
+no GitHub, aparece embaixo dela um link **vX.Y.Z disponível** para as notas da
+versão. A consulta é feita pelo servidor, no máximo a cada 6 horas; para
+desligar (máquina sem internet), suba com `CRITICAL_CSS_UPDATE_CHECK=off`.
+
+Para atualizar, na pasta do projeto:
+
+1. Pare o servidor (`Ctrl+C`).
+2. Rode `npm run update`: `git pull --ff-only` na branch `main` e `npm install`
+   (que reaplica o patch do `critical` e baixa o navegador, se mudou).
+3. Leia no [CHANGELOG](CHANGELOG.md) as versões entre a sua e a nova. Se
+   alguma tiver **Ação ao atualizar**, faça o que ela pede (em geral, ajustar
+   as Configurações).
+4. Suba de novo com `npm start`, que refaz o build da interface.
+
+As Configurações (`critical.config.json`), os hooks em `local/` e o histórico
+em `data/` ficam fora do git e não mudam com a atualização. Se o `git pull`
+recusar por causa de arquivos alterados na pasta, é porque o código foi
+editado nesta máquina: guarde a mudança (`git stash`) ou proponha num PR.
+
+## `//` versões
+
+Cada mudança que chega à `main` muda a versão e ganha uma entrada no
+[CHANGELOG](CHANGELOG.md), seguindo o [Versionamento Semântico](https://semver.org/lang/pt-BR/):
+**patch** para correção, **minor** para recurso novo compatível, **major**
+quando quem usa precisa adaptar algo (API, configuração, formato do bloco).
+
+No PR da mudança:
+
+1. `npm version minor --no-git-tag-version` (ou `patch` / `major`) atualiza
+   `package.json` e `package-lock.json`.
+2. No `CHANGELOG.md`, uma seção `## [X.Y.Z] - AAAA-MM-DD` com o que foi
+   adicionado, alterado e corrigido, e **Ação ao atualizar** quando houver
+   passo manual.
+
+Depois do merge, o workflow [`release.yml`](.github/workflows/release.yml)
+cria a tag `vX.Y.Z` e a release no GitHub com as notas do changelog. É a
+release que faz o aviso aparecer para quem usa. Ele não faz nada se a tag já
+existir; dá para rodá-lo à mão em **Actions → Release → Run workflow**.
 
 ## `//` interface
 
@@ -129,7 +173,7 @@ alternar entre setups.
 
 | Chave | Para quê |
 | --- | --- |
-| `ignoredStylesheets` | Trechos de URL de folhas que nunca entram no CSS crítico (ícones, print, widgets) |
+| `ignoredStylesheets` | Trechos de URL de folhas que nunca entram no CSS crítico (print, widgets de terceiros). Não ignore bibliotecas de ícones: a regra base delas (`.svg{display:inline-block;width…}`) dá tamanho aos ícones da dobra, e sem ela o ícone nasce com 0×0 e empurra o layout quando o CSS completo chega. As referências a SVG e os data URIs grandes já saem do resultado. |
 | `ignoredSelectorPatterns` | RegExps sem diferenciar maiúsculas; seletores que casarem saem do resultado |
 | `defaultExcludedSelectors` | Seletores pré-preenchidos nas Opções: saem do snapshot e do resultado |
 | `acceptLanguage` | Cabeçalho `Accept-Language` das visitas |
@@ -180,7 +224,7 @@ fica registrado por domínio (`data/domain-strategy.json`).
 ## `//` API
 
 ```
-POST   /api/critical/batch              { urls, configs, combineDimensions, excludedSelectors, ... }
+POST   /api/critical/batch              { urls, configs, combineDimensions, mergeUrls, excludedSelectors, ... }
 GET    /api/critical/batch/:jobId
 POST   /api/critical/batch/:jobId/retry
 POST   /api/critical                    uma URL
@@ -188,7 +232,8 @@ POST   /api/capture  { url, html }  ·  GET /api/capture  ·  DELETE /api/captur
 GET    /api/domain-info?url=...
 POST   /api/validate { url, blockHtml, position? }  ·  GET /api/validate/:jobId
 GET    /api/settings  ·  PUT /api/settings { values }
-GET    /api/health
+GET    /api/health                      status e versão
+GET    /api/version                     { current, latest, newer, url }: versão em uso e a última release
 ```
 
 Exemplo de lote:
@@ -207,6 +252,11 @@ await fetch('/api/critical/batch', {
   }),
 });
 ```
+
+Com `mergeUrls: true` (e duas URLs ou mais), a resposta traz também
+`merged`: um bloco por viewport para todas as URLs, com o relatório da união
+(`configs[].merge`: regras restritas e descartadas). Reprocessar falhas não
+refaz a união.
 
 O histórico de lotes sobrevive a um restart (`data/jobs.json`); lotes
 terminados há mais de uma hora são limpos.
@@ -250,6 +300,37 @@ terminados há mais de uma hora são limpos.
      `.hidden{display:none!important}`).
 
    Passe `cascadeLayer: null` para `optimizeCriticalCSS` para receber o CSS puro.
+
+### União de URLs
+
+Páginas do mesmo template nem sempre carregam o mesmo CSS: o Drupal anexa
+bibliotecas por componente, então uma receita com galeria e outra sem recebem
+folhas um pouco diferentes. O crítico de uma só não serve para a outra, e uma
+união simples também não, porque o bloco fica em `@layer critical`: uma
+declaração em camada continua valendo depois do carregamento para toda
+propriedade que o CSS da própria página não define naquele elemento. Uma
+regra vinda da página B que case com um elemento da página A muda o layout
+final de A, não só a primeira pintura.
+
+A união (`lib/url-merge.js`), por viewport:
+
+1. Junta as regras dos blocos na ordem em que aparecem, cada regra nova logo
+   depois da que a antecede na página de origem.
+2. Para cada regra que não veio de todas as páginas, vê se ela vaza para as
+   outras: casa com algum elemento do snapshot da página (sem `<template>`) e
+   define uma propriedade que o CSS completo dela não define para o mesmo
+   seletor.
+3. Para uma regra que vaza, procura uma classe que separe as páginas perto do
+   elemento (a partir do primeiro composto do seletor) e restringe o seletor
+   com `:where(:not(:has(.x)))` ou `:where(:has(.x))`. O `:where` não muda a
+   especificidade e, num navegador sem `:has`, só desliga a regra. A restrição
+   só fica se, conferida nos snapshots, deixar de casar na página que vazava e
+   casar com os mesmos elementos na de origem.
+4. Uma regra sem classe que separe as páginas sai do bloco e aparece no
+   resultado como descartada: valide a página de origem antes de publicar.
+
+Gere a união com uma página de cada variação do template (com e sem galeria,
+com e sem vídeo…) e valide o bloco em cada uma delas.
 
 ### Patch local do critical
 

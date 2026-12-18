@@ -58,6 +58,10 @@ const state = {
   isLoading: false,
   error: "",
   combineDimensions: false,
+  // Um bloco só para todas as URLs (mesmo template com variações).
+  mergeUrls: false,
+  // Resultado da união (null quando a opção está desligada).
+  merged: null,
   aggressivePruning: true,
   isolateFirstFold: true,
   ignoreHeadInlineStyles: true,
@@ -68,6 +72,8 @@ const state = {
   captures: [],
   excludedSelectors: [...defaultExcludedSelectors],
   showBatchPaste: false,
+  // Versão em uso e a última release no GitHub (GET /api/version).
+  version: { current: __APP_VERSION__, latest: null, newer: false, url: null },
   // Aba aberta no resultado de cada URL ("block" | "mobile" | "desktop").
   resultTabs: {},
   tab: tabFromHash(),
@@ -332,6 +338,7 @@ async function handleBatchGenerate() {
   state.isLoading = true;
   state.error = "";
   state.results = [];
+  state.merged = null;
   state.optimizedCSS = [];
   state.batchProgress = { completed: 0, total: validUrls.length };
   render();
@@ -357,6 +364,7 @@ async function handleBatchGenerate() {
         urls: validUrls,
         configs,
         combineDimensions: state.combineDimensions,
+        mergeUrls: state.mergeUrls && validUrls.length > 1,
         batchId: jobId,
         excludedSelectors: state.excludedSelectors,
         aggressivePruning: state.aggressivePruning,
@@ -371,6 +379,7 @@ async function handleBatchGenerate() {
 
     // Results arrive in completion order; keep the order the URLs were typed.
     state.results = [...data.results].sort((a, b) => a.urlIndex - b.urlIndex);
+    state.merged = data.merged || null;
     state.batchProgress = null;
     state.lastJobId = data.jobId;
 
@@ -451,7 +460,7 @@ function handleDownloadHtmlBlock(urlResult) {
   const pathname = parsedUrl.pathname
     .replace(/[^a-zA-Z0-9]/g, "-")
     .replace(/^-+|-+$/g, "");
-  const suffix = pathname ? `-${pathname}` : "";
+  const suffix = urlResult.urls ? "-uniao" : pathname ? `-${pathname}` : "";
   const filename = `critical-block-${hostname}${suffix}.html`;
 
   const blob = new Blob([block], { type: "text/html" });
@@ -468,6 +477,10 @@ function handleDownloadHtmlBlock(urlResult) {
 
 function handleDownloadAll() {
   let downloadCount = 0;
+  if (state.merged?.success) {
+    handleDownloadHtmlBlock(state.merged);
+    downloadCount++;
+  }
   state.results.forEach((urlResult) => {
     if (urlResult.success) {
       handleDownloadHtmlBlock(urlResult);
@@ -492,6 +505,7 @@ function exportBatchResults() {
         0,
       ),
     },
+    merged: state.merged,
     results: state.results.map((urlResult) => ({
       url: urlResult.url,
       success: urlResult.success,
@@ -707,9 +721,9 @@ function setTab(tab) {
   window.scrollTo(0, 0);
 }
 
-function openValidation(urlResult) {
+function openValidation(urlResult, url) {
   if (!urlResult) return;
-  state.validation.url = urlResult.url;
+  state.validation.url = url || urlResult.url;
   state.validation.blockHtml = buildHtmlMediaBlock(urlResult);
   state.validation.report = null;
   state.validation.error = "";
@@ -861,6 +875,18 @@ function applySettings(data) {
     defaults: data.defaults,
     form: toSettingsForm(data.values),
   });
+}
+
+// Só informativo: sem rede ou sem release, a barra lateral mostra a versão
+// em uso e nada mais.
+async function loadVersion() {
+  try {
+    const info = await fetchJson("/api/version");
+    state.version = { ...state.version, ...info, current: state.version.current };
+    if (state.version.newer) render();
+  } catch {
+    // sem aviso de versão
+  }
 }
 
 async function loadSettings() {
@@ -1016,8 +1042,19 @@ function renderSidebar() {
           ${group.items.map(link).join("")}
         </nav>`,
       ).join("")}
-      <div class="cd-side__foot">${link(["settings", "Configurações", "settings"])}</div>
+      <div class="cd-side__foot">
+        ${link(["settings", "Configurações", "settings"])}
+        ${renderVersion()}
+      </div>
     </aside>`;
+}
+
+function renderVersion() {
+  const v = state.version;
+  const update = v.newer
+    ? `<a class="dt-version__update" href="${escapeHtml(v.url)}" target="_blank" rel="noopener" title="Veja o que mudou e como atualizar">v${escapeHtml(v.latest)} disponível</a>`
+    : "";
+  return `<p class="dt-version cd-side__text"><span>v${escapeHtml(v.current)}</span>${update}</p>`;
 }
 
 function renderTopbar() {
@@ -1204,6 +1241,11 @@ function renderOptionsCard() {
         </div>
 
         ${toggle(
+          "mergeUrls",
+          "Unir as URLs num bloco único",
+          "Para páginas do mesmo template com variações (ex.: receita com e sem galeria): junta o crítico de todas num bloco só. Regras que vazariam para outra página saem restritas à página de origem.",
+        )}
+        ${toggle(
           "aggressivePruning",
           "Poda agressiva de regras",
           "Tira :hover/:active, @media print e variáveis :root sem uso na dobra. Até 60% menos peso.",
@@ -1386,6 +1428,108 @@ function renderResult(urlResult, urlIndex) {
     </article>`;
 }
 
+const urlPath = (url) => {
+  try {
+    const { pathname } = new URL(url);
+    return pathname === "/" ? url : pathname;
+  } catch {
+    return url;
+  }
+};
+
+// Seletores restritos ou descartados pela união, iguais nas viewports:
+// listados uma vez só.
+function mergeChanges(merged, key) {
+  const seen = new Map();
+  for (const c of merged.configs || []) {
+    for (const item of c.merge?.[key] || []) {
+      const id = `${item.selector}|${item.scoped || ""}`;
+      if (!seen.has(id)) seen.set(id, item);
+    }
+  }
+  return [...seen.values()];
+}
+
+function renderMergeAlerts(merged) {
+  const scoped = mergeChanges(merged, "scoped");
+  const dropped = mergeChanges(merged, "dropped");
+  const alerts = [];
+  if (scoped.length) {
+    const markers = [...new Set(scoped.map((s) => s.marker))];
+    alerts.push(
+      renderAlert({
+        tone: "info",
+        title: `${plural(scoped.length, "seletor restrito", "seletores restritos")} à página de origem`,
+        text: `Essas regras casariam com elementos de outra página que o CSS dela não estiliza, e ficariam valendo depois do carregamento. Saem condicionadas a ${markers.map((m) => `<code>${escapeHtml(m)}</code>`).join(", ")}.<br>Ex.: ${scoped
+          .slice(0, 4)
+          .map((s) => `<code>${escapeHtml(s.selector)}</code>`)
+          .join(", ")}`,
+      }),
+    );
+  }
+  if (dropped.length) {
+    alerts.push(
+      renderAlert({
+        tone: "warning",
+        title: `${plural(dropped.length, "seletor descartado", "seletores descartados")}`,
+        text: `Vazariam para outra página e nenhuma classe separa as páginas perto do elemento. Sem eles, a página de origem pode ter CLS nesses elementos: valide antes de publicar.<br>${dropped
+          .slice(0, 8)
+          .map((d) => `<code>${escapeHtml(d.selector)}</code> (vazaria em ${d.pages.map((u) => escapeHtml(urlPath(u))).join(", ")})`)
+          .join("<br>")}`,
+      }),
+    );
+  }
+  return alerts.join("");
+}
+
+function renderMergedResult(merged) {
+  const ok = (merged.configs || []).filter((c) => c.success);
+  const urls = merged.urls || [];
+  const sizes = ok
+    .map((c) => {
+      const label = ok.length === 1 ? "Combinado" : c.config?.device === "mobile" ? "Mobile" : "Desktop";
+      return `<span class="dt-size"><span class="cd-badge cd-badge--mono">${label} · ${formatFileSize(c.gzipSize)} gzip</span>${renderBudgetBadge(c.budget)}</span>`;
+    })
+    .join("");
+  const failure = !merged.success
+    ? merged.error || (merged.configs || []).find((c) => c.error)?.error || "Falha ao unir as URLs"
+    : (merged.configs || []).find((c) => !c.success)?.error;
+
+  return `
+    <article class="dt-result dt-result--merged">
+      <header class="dt-result__head">
+        <div class="dt-result__id">
+          <p class="dt-result__host">${icon("split")}União de ${plural(urls.length, "URL", "URLs")}</p>
+          <ul class="dt-merge-urls">
+            ${urls.map((u) => `<li><span class="cd-url" title="${escapeHtml(u)}">${escapeHtml(u)}</span></li>`).join("")}
+          </ul>
+          ${merged.skipped?.length ? `<p class="dt-result__meta">Fora da união (falharam): ${merged.skipped.map((u) => escapeHtml(urlPath(u))).join(", ")}</p>` : ""}
+        </div>
+        ${merged.success ? renderStatus("good", "Pronto") : renderStatus("critical", "Erro")}
+      </header>
+
+      ${sizes ? `<div class="cd-out-meta">${sizes}</div>` : ""}
+      ${failure ? renderAlert({ tone: merged.success ? "warning" : "critical", title: "Falha na união", text: escapeHtml(failure) }) : ""}
+      ${merged.success ? renderMergeAlerts(merged) : ""}
+
+      ${
+        merged.success
+          ? `
+        ${renderResultViews(merged, "merged")}
+        <div class="dt-actions">
+          <button class="cd-btn cd-btn--ink cd-btn--sm copy-html-block-btn" type="button" data-url-index="merged">${icon("code")}<span>Copiar bloco</span></button>
+          <button class="cd-btn cd-btn--outline cd-btn--sm download-html-block-btn" type="button" data-url-index="merged">${icon("download")}Baixar .html</button>
+          ${urls
+            .map(
+              (u) => `<button class="cd-btn cd-btn--outline cd-btn--sm validate-block-btn" type="button" data-url-index="merged" data-validate-url="${escapeHtml(u)}" title="Validar o bloco único em ${escapeHtml(u)}">${icon("split")}Validar em ${escapeHtml(urlPath(u))}</button>`,
+            )
+            .join("")}
+        </div>`
+          : ""
+      }
+    </article>`;
+}
+
 function renderResults() {
   if (state.results.length === 0) {
     if (state.isLoading) {
@@ -1427,6 +1571,7 @@ function renderResults() {
         </div>
       </div>
       <div class="dt-results">
+        ${state.merged ? renderMergedResult(state.merged) : ""}
         ${state.results.map(renderResult).join("")}
       </div>
     </section>
@@ -1450,6 +1595,7 @@ function renderGeneratePage() {
         `${icon("monitor")}Mobile 393 × 852 · Desktop 1920 × 1080`,
         `Teto de 14,6 KB gzip por viewport`,
         state.combineDimensions ? "Arquivo único" : "Blocos <code>&lt;style media&gt;</code>",
+        ...(state.mergeUrls ? ["União das URLs"] : []),
       ],
     })}
     <div class="cd-grid cd-grid--main">
@@ -1809,9 +1955,9 @@ function renderSettingsTab() {
           renderSettingsField({
             field: "ignoredStylesheets",
             label: "Folhas de estilo ignoradas",
-            help: "Um trecho de URL por linha. Folhas cuja URL contém o trecho ficam fora (ícones, print, widgets de terceiros).",
+            help: "Um trecho de URL por linha. Folhas cuja URL contém o trecho ficam fora (print, widgets de terceiros). Não ignore bibliotecas de ícones: elas definem o tamanho dos ícones, e as referências a SVG já saem do resultado.",
             rows: 5,
-            placeholder: "print.css\nicon-library.css",
+            placeholder: "print.css\nchat-widget.css",
           }),
           renderSettingsField({
             field: "ignoredSelectorPatterns",
@@ -2002,7 +2148,9 @@ document.addEventListener("click", (event) => {
   const target = event.target;
   const byIndex = (selector) => {
     const btn = target.closest(selector);
-    return btn ? [btn, state.results[btn.dataset.urlIndex]] : null;
+    if (!btn) return null;
+    const index = btn.dataset.urlIndex;
+    return [btn, index === "merged" ? state.merged : state.results[index]];
   };
 
   let hit = byIndex(".copy-html-block-btn");
@@ -2010,7 +2158,7 @@ document.addEventListener("click", (event) => {
   hit = byIndex(".download-html-block-btn");
   if (hit) return handleDownloadHtmlBlock(hit[1]);
   hit = byIndex(".validate-block-btn");
-  if (hit) return openValidation(hit[1]);
+  if (hit) return openValidation(hit[1], hit[0].dataset.validateUrl);
 
   const del = target.closest(".delete-capture-btn");
   if (del) return handleDeleteCapture(del.dataset.url);
@@ -2044,6 +2192,7 @@ document.addEventListener("cd:files", (event) => {
 render();
 loadCaptures();
 loadSettings();
+loadVersion();
 
 // Para depurar no console do navegador.
 Object.assign(window, { state, render });
